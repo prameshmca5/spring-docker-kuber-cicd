@@ -31,7 +31,7 @@ The runner must live on the Mac: GitHub's cloud runners cannot reach a cluster o
 
 ### Problems in the repo that the phases below fix
 
-1. Charts use `pullPolicy: Never` with `:latest` tags. Cosign can't sign a tag that isn't in a registry, and `latest` breaks rollbacks. Move to `<registry>/<image>:<git-sha>`.
+1. Charts use `pullPolicy: Never` with `:latest` tags. Cosign can't sign a tag that isn't in a registry, and `latest` breaks rollbacks. Move to `<registry>/<image>:<git-sha>`. *(Fixed for the banking-service, auth and frontend charts.)*
 2. `auth-service` is in `pom.xml` and has its own chart (`helm-charts/springbootapp-auth`), but no script built its image or installed the chart. *(Fixed: it's now built and loaded, and `install-backend.sh` installs it as release `springbootapp-auth`, which is the service name the gateway routes to.)*
 3. `deploy-all.sh` calls `$HELM`, which is never defined. *(Fixed.)*
 4. Environment values exist only for `dev` (all services) and `sit`/`prod` (account-service only). There is no `oat` folder.
@@ -66,6 +66,13 @@ I picked the **minikube registry addon** over a `registry:2` container on the ho
 - Fix the problems listed above: images get the registry prefix and SHA tags, `pullPolicy: IfNotPresent`, and auth-service gets added.
 
 **Done when:** one service is built, pushed, and pulled by a pod in `sit` from `localhost:5000`.
+
+> **Status (2026-11-30): done.** The registry and ingress add-ons are enabled. `./build-images.sh discovery-server` pushed
+> `localhost:5000/springbootapps-discovery-server:4a0497f15585`, and a pod in `sit` pulled it from the registry and is running.
+> To get this working in `sit`, the `global-infrastructure-config` ConfigMap was copied into `sit` by hand
+> (`sed 's/namespace: backend/namespace: sit/' helm-charts/global-config.yaml | kubectl apply -f -`).
+> Its URLs still point at the `backend`/`db` namespaces. Per-environment config belongs to Phase 6.
+> `load-images.sh` is no longer needed now that images are pushed to the registry. Remove it with the Jenkinsfile in Phase 4.
 
 ### Phase 3: Supporting services (Docker, outside the cluster)
 
