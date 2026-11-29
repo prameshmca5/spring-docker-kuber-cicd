@@ -14,6 +14,11 @@ echo "========================================="
 echo "=> Deploying Individual Microservices..."
 ./deploy-all.sh
 
+# Release name must stay "springbootapp-auth": the api-gateway routes
+# /api/v1/auth/** to service springbootapp-auth-springbootapp-chart:8089.
+echo "=> Deploying Auth Service..."
+$HELM upgrade --install springbootapp-auth ./helm-charts/springbootapp-auth --namespace $NAMESPACE
+
 echo "=> Deploying Backend Umbrella Chart..."
 $HELM upgrade --install springbootapp-backend ./helm-charts/springbootapp-backend --namespace $NAMESPACE
 

@@ -1,0 +1,143 @@
+# Local end-to-end pipeline plan
+
+A scaled-down copy of the work pipeline (Azure DevOps → SKE) that runs free on this MacBook:
+**GitHub Actions on a self-hosted runner → local registry → minikube (`sit`, `oat`), deployed by Helm through Ansible.**
+
+The runner must live on the Mac: GitHub's cloud runners cannot reach a cluster on a laptop.
+
+## Tool mapping
+
+| Work (Azure DevOps)          | Local version                                              |
+|------------------------------|------------------------------------------------------------|
+| Azure Pipelines + sc-linux   | GitHub Actions + self-hosted runner (macOS, arm64)         |
+| Maven build                  | `./mvnw verify`                                            |
+| GitLeaks                     | `gitleaks`                                                 |
+| SonarQube                    | SonarQube Community in Docker (`:9000`)                    |
+| Nexus dependency scan        | `trivy fs` (fast) or OWASP Dependency-Check (thorough)     |
+| Checkov                      | `checkov` on `helm-charts/` and Dockerfiles                |
+| Aqua image scan              | `trivy image`                                              |
+| JFrog (images + Helm)        | minikube `registry` addon (OCI images **and** Helm charts) |
+| Vault                        | Vault dev mode in Docker (`:8200`)                         |
+| Cosign signing               | `cosign` with a local key pair                             |
+| SKE + SIT/OAT stages         | minikube with `sit` and `oat` namespaces                   |
+| Deploy                       | Helm chart driven by Ansible (`kubernetes.core.helm`)      |
+| Stage approvals              | GitHub Environments with required reviewers                |
+
+## Where things stand (checked 2026-11-30)
+
+- **Installed:** docker, minikube, kubectl, helm, ansible, trivy, gitleaks, cosign, checkov, gh, mvn, java.
+  **Not installed:** the `vault` CLI. It's optional, because Vault itself runs in Docker.
+- **Cluster:** minikube (docker driver, k8s v1.35.1) is running. The `sit` and `oat` namespaces already exist. metrics-server is enabled and ingress is not.
+
+### Problems in the repo that the phases below fix
+
+1. Charts use `pullPolicy: Never` with `:latest` tags. Cosign can't sign a tag that isn't in a registry, and `latest` breaks rollbacks. Move to `<registry>/<image>:<git-sha>`.
+2. `auth-service` is in `pom.xml` and has its own chart (`helm-charts/springbootapp-auth`), but no script built its image or installed the chart. *(Fixed: it's now built and loaded, and `install-backend.sh` installs it as release `springbootapp-auth`, which is the service name the gateway routes to.)*
+3. `deploy-all.sh` calls `$HELM`, which is never defined. *(Fixed.)*
+4. Environment values exist only for `dev` (all services) and `sit`/`prod` (account-service only). There is no `oat` folder.
+5. `Jenkinsfile` has an empty `tools {}` block, which is invalid. Delete it once Actions replaces Jenkins.
+6. `.github/workflows/main.yml` triggers on `main`, but the default branch is `master`. `docker-image.yml` builds a throwaway tag. Replace both.
+7. Built jars are committed (`transaction-service-0.0.1-SNAPSHOT.jar` is 98 MB, plus `micro.jar`). Remove them and add `*.jar` to `.gitignore`, otherwise every gitleaks/trivy run scans them. *(Fixed.)*
+8. Scripts hardcode `/opt/homebrew/bin/...`. That's fine on this Mac, but use `command -v` instead.
+
+## Phases
+
+Get each phase working before starting the next. The "Done when" line is the check for each one.
+
+### Phase 1: Toolchain and cluster sizing
+
+- Docker Desktop: give it at least 12 GB RAM and 6 CPUs. SonarQube, 10 Spring services, the databases and Kafka add up fast.
+- Recreate minikube with explicit resources, but only if pods start getting OOMKilled:
+  `minikube start --driver=docker --cpus=6 --memory=10g --addons=registry,ingress,metrics-server`
+- Otherwise run `minikube addons enable registry` and `minikube addons enable ingress`.
+- Optional: `brew install hashicorp/tap/vault`, then `ansible-galaxy collection install kubernetes.core`.
+
+**Memory budget:** about 10 services × ~400 MB × 2 namespaces, plus 7 dedicated DBs and Kafka, is more than a laptop should run at once. Pick one:
+use one shared MySQL/Postgres per namespace instead of 7 dedicated DBs, set `resources.requests/limits` + `-XX:MaxRAMPercentage=75`, and scale `sit` to 0 while testing `oat`.
+
+**Done when:** `kubectl get pods -n kube-system` shows `registry-*` and `ingress-nginx-*` running.
+
+### Phase 2: Local registry
+
+I picked the **minikube registry addon** over a `registry:2` container on the host. With the addon, the cluster pulls from `localhost:5000` with no insecure-registry setup and no cluster rebuild. Port 5000 on macOS is also taken by the AirPlay Receiver.
+
+- Inside the cluster, images are `localhost:5000/<image>:<sha>`.
+- From the Mac (push, cosign, helm push): `kubectl port-forward -n kube-system svc/registry 5001:80`, then use `localhost:5001`.
+- Fix the problems listed above: images get the registry prefix and SHA tags, `pullPolicy: IfNotPresent`, and auth-service gets added.
+
+**Done when:** one service is built, pushed, and pulled by a pod in `sit` from `localhost:5000`.
+
+### Phase 3: Supporting services (Docker, outside the cluster)
+
+- **SonarQube:** `docker run -d --name sonarqube -p 9000:9000 sonarqube:community`. Create a token and store it as the repo secret `SONAR_TOKEN`.
+- **Vault (dev):** `docker run -d --name vault -p 8200:8200 -e VAULT_DEV_ROOT_TOKEN_ID=root hashicorp/vault`.
+  Put the DB passwords at `secret/banking/sit/*` and `secret/banking/oat/*`. The pipeline reads them with `hashicorp/vault-action` and Ansible writes them as k8s Secrets. No passwords go in values files.
+- **Cosign keys:** `cosign generate-key-pair`. Store `cosign.key` + password in Vault (or as repo secrets). Commit `cosign.pub`.
+
+**Done when:** SonarQube opens at `localhost:9000` and `vault kv get secret/banking/sit/db` returns a value.
+
+### Phase 4: Self-hosted runner
+
+- Repo → Settings → Actions → Runners → New self-hosted runner (macOS, ARM64). Install it as a service: `./svc.sh install && ./svc.sh start`.
+- Labels: `self-hosted, macOS, minikube`.
+- **Security:** the repo is public. A self-hosted runner on a public repo can run code from fork PRs on your Mac. Set "Require approval for all outside collaborators" and run the deploy workflow only on `push` / `workflow_dispatch`, never on `pull_request` from forks.
+
+**Done when:** a hello-world workflow on `runs-on: [self-hosted, minikube]` prints `kubectl get ns`.
+
+### Phase 5: CI workflow (`.github/workflows/ci.yml`)
+
+Runs on push to `local-e2e-pipeline` / `master`. Steps, in fail-fast order:
+
+1. `gitleaks detect` (secrets)
+2. `./mvnw -B verify` (build + tests)
+3. `mvn sonar:sonar` → wait for the quality gate
+4. `trivy fs --severity HIGH,CRITICAL .` (dependency scan)
+5. `checkov -d helm-charts --framework helm,dockerfile`
+6. `docker build` per service (matrix), tagged `${{ github.sha }}`
+7. `trivy image --exit-code 1 --severity CRITICAL`
+8. push to the registry, then `cosign sign --key ...` each image
+9. `helm package` + `helm push oci://localhost:5001/charts`
+
+Start with steps 2, 6 and 8 only, then add the scanners one at a time. Set each new scanner to soft-fail (`continue-on-error`) at first, and make it a hard gate once it's clean.
+
+**Done when:** a push produces signed, SHA-tagged images in the registry and a green run.
+
+### Phase 6: Ansible deploy
+
+- `ansible/deploy.yml`, called with `-e env=sit|oat -e tag=<sha>`:
+  1. `cosign verify` every image (stop if any image isn't signed)
+  2. read secrets from Vault, then create/update k8s Secrets
+  3. `kubernetes.core.helm` for the DB layer, then backend, then frontend, using `helm-charts/environments/<env>/*.yaml`
+  4. wait for rollouts, then smoke-test through the gateway (`/actuator/health`, plus one call per service)
+- Create `helm-charts/environments/oat/` and fill in `sit/` for every service.
+
+**Done when:** `ansible-playbook ansible/deploy.yml -e env=sit -e tag=<sha>` deploys from the terminal with no pipeline.
+
+### Phase 7: CD stages and approvals (`.github/workflows/cd.yml`)
+
+- Create GitHub Environments `sit` (no reviewers) and `oat` (required reviewer: you). These are free on public repos.
+- `deploy-sit` → runs the Ansible playbook → smoke tests.
+- `deploy-oat` → `needs: deploy-sit` and `environment: oat` (waits for approval) → same playbook.
+- Trigger: `workflow_run` after CI succeeds, or `workflow_dispatch` with a tag input for redeploys and rollbacks.
+
+**Done when:** a commit flows CI → SIT automatically, stops for approval, and then reaches OAT.
+
+### Phase 8 (optional): Extras
+
+- An unsigned-image admission check: Kyverno or policy-controller with `cosign.pub`.
+- Monitoring/ELK. The `cicd-docker-k8s-helm-argocd` branch already has this work, so cherry-pick it instead of rewriting.
+- ArgoCD (also on that branch) as an alternative to the Ansible deploy step.
+
+## Suggested order of work
+
+| # | Task | Phase |
+|---|------|-------|
+| 1 | Remove committed jars, fix `.gitignore` | cleanup |
+| 2 | Fix `deploy-all.sh` `$HELM`, add auth-service to scripts and charts | 2 |
+| 3 | Enable registry and ingress addons, switch charts to registry + SHA tags | 1–2 |
+| 4 | Start SonarQube and Vault, generate cosign keys | 3 |
+| 5 | Register the self-hosted runner, delete the old workflows and Jenkinsfile | 4 |
+| 6 | `ci.yml`: build → push → sign | 5 |
+| 7 | Ansible playbook plus sit/oat values | 6 |
+| 8 | `cd.yml` with environments and approval | 7 |
+| 9 | Add the scanners to CI one by one | 5 |

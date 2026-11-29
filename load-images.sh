@@ -15,6 +15,7 @@ IMAGES=(
   "springbootapps-payment-service:latest"
   "springbootapps-common-service:latest"
   "springbootapps-employee-service:latest"
+  "springbootapps-auth-service:latest"
   "springbootapps-react-frontend:latest"
 )
 

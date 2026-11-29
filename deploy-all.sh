@@ -4,6 +4,7 @@ set -e
 NAMESPACE="backend"
 CHART_DIR="./helm-charts/banking-service"
 KUBECTL=$(which kubectl || echo "kubectl")
+HELM=$(which helm || echo "helm")
 
 SERVICES=(
   "discovery-server"
