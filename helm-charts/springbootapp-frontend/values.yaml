@@ -4,9 +4,10 @@
 replicaCount: 1
 
 image:
+  registry: "localhost:5000"
   repository: springbootapps-react-frontend
-  pullPolicy: Never
-  tag: "v10"
+  pullPolicy: IfNotPresent
+  tag: "latest"
 
 imagePullSecrets: []
 nameOverride: ""

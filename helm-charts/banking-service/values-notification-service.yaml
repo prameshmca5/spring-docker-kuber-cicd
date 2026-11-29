@@ -1,7 +1,8 @@
 serviceName: "notification-service"
 image:
+  registry: "localhost:5000"
   repository: "springbootapps-notification-service"
-  pullPolicy: Never
+  pullPolicy: IfNotPresent
   tag: "latest"
 service:
   type: ClusterIP

@@ -4,8 +4,9 @@
 replicaCount: 1
 
 image:
+  registry: "localhost:5000"
   repository: springbootapps-auth-service
-  pullPolicy: Never
+  pullPolicy: IfNotPresent
   tag: "latest"
 
 imagePullSecrets: []

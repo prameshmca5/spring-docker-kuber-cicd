@@ -19,17 +19,13 @@ if [ ! -f "$VALUES_FILE" ]; then
   exit 1
 fi
 
-echo "=> Deploying $SERVICE to namespace: $NAMESPACE"
+ARGS=(-f "$VALUES_FILE")
+[ -f "$ENV_VALUES" ] && ARGS+=(-f "$ENV_VALUES")
+# IMAGE_TAG comes from build-images.sh (git SHA). Unset → chart default "latest".
+[ -n "${IMAGE_TAG:-}" ] && ARGS+=(--set "image.tag=$IMAGE_TAG")
 
-if [ -f "$ENV_VALUES" ]; then
-  $HELM upgrade --install "$SERVICE" "$CHART_DIR" \
-    -f "$VALUES_FILE" \
-    -f "$ENV_VALUES" \
-    --namespace "$NAMESPACE"
-else
-  $HELM upgrade --install "$SERVICE" "$CHART_DIR" \
-    -f "$VALUES_FILE" \
-    --namespace "$NAMESPACE"
-fi
+echo "=> Deploying $SERVICE to namespace: $NAMESPACE (tag: ${IMAGE_TAG:-latest})"
+
+$HELM upgrade --install "$SERVICE" "$CHART_DIR" "${ARGS[@]}" --namespace "$NAMESPACE"
 
 echo "$SERVICE deployed successfully!"

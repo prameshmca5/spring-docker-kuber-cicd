@@ -4,8 +4,9 @@ serviceName: "example-service"
 replicaCount: 1
 
 image:
+  registry: "localhost:5000"
   repository: "springbootapps-example-service"
-  pullPolicy: Never
+  pullPolicy: IfNotPresent
   tag: "latest"
 
 service:

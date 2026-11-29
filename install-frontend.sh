@@ -12,6 +12,7 @@ echo "========================================="
 /opt/homebrew/bin/kubectl create namespace $NAMESPACE || true
 
 echo "=> Deploying Frontend Umbrella Chart..."
-$HELM upgrade --install springbootapp-frontend ./helm-charts/springbootapp-frontend --namespace $NAMESPACE
+$HELM upgrade --install springbootapp-frontend ./helm-charts/springbootapp-frontend --namespace $NAMESPACE \
+  --set "image.tag=${IMAGE_TAG:-latest}"
 
 echo "Frontend installation completed successfully!"
