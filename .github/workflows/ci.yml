@@ -34,6 +34,20 @@ jobs:
           echo "JAVA_HOME=$(/usr/libexec/java_home -v 17)" >> "$GITHUB_ENV"
           echo "IMAGE_TAG=$(git rev-parse --short=12 HEAD)" >> "$GITHUB_ENV"
 
+      # The runner is a launchd service and cannot open the macOS keychain,
+      # so Docker's "credsStore": "desktop" fails even for anonymous
+      # pulls of public base images. Use a job-local copy of the Docker
+      # config without credential helpers, keeping contexts and plugins.
+      - name: Docker config without keychain
+        run: |
+          D="$RUNNER_TEMP/docker-config"
+          mkdir -p "$D"
+          jq 'del(.credsStore, .credHelpers, .auths)' ~/.docker/config.json > "$D/config.json"
+          for sub in contexts cli-plugins; do
+            [ -e ~/.docker/$sub ] && ln -sfn ~/.docker/$sub "$D/$sub"
+          done
+          echo "DOCKER_CONFIG=$D" >> "$GITHUB_ENV"
+
       - name: Maven build and tests
         run: ./mvnw -B -ntp verify
 
