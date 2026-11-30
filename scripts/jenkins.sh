@@ -67,17 +67,19 @@ if [ ! -f "$JOB_DIR/config.xml" ]; then
   cp "$REPO_DIR/jenkins/banking-cicd.xml" "$JOB_DIR/config.xml"
 fi
 
-# A Pipeline job never polls until it has one build to compare against, so
-# start build #1 at startup if the job has none. Runs as part of Jenkins'
-# own startup (init.groovy.d), so no login or API token is needed.
+# Polling compares GitHub with the commit the last build checked out, so it
+# does nothing until one build has checked out (e.g. if the first build ran
+# before the Jenkinsfile was pushed). At startup, start a build when there is
+# no such baseline. Runs inside Jenkins' own startup (init.groovy.d), so no
+# login or API token is needed. Does nothing once a build has checked out.
 mkdir -p "$JENKINS_HOME/init.groovy.d"
 cat > "$JENKINS_HOME/init.groovy.d/banking-cicd-first-build.groovy" <<'EOF'
-// Written by scripts/jenkins.sh: start build #1 of banking-cicd if it has none,
-// so SCM polling has a baseline. Does nothing once the job has a build.
+// Written by scripts/jenkins.sh: give SCM polling a baseline for banking-cicd.
 def job = jenkins.model.Jenkins.get().getItemByFullName('banking-cicd')
-if (job != null && job.getLastBuild() == null) {
+def last = job?.getLastBuild()
+if (job != null && (last == null || (!last.isBuilding() && last.getSCMs().isEmpty()))) {
   job.scheduleBuild2(0)
-  println 'banking-cicd: no builds yet, scheduled build #1'
+  println 'banking-cicd: no checked-out build yet, scheduled one'
 }
 EOF
 
