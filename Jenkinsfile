@@ -7,7 +7,7 @@
 //   → 8 Approve OAT (waits for you) → 9 Deploy OAT → 10 Smoke test OAT
 //
 // Images: localhost:5000/<image>:<12-char git SHA>, each digest cosign-signed.
-// Stage 7 keeps the newest 2 builds of each image (this one plus one backup)
+// Stage 7 keeps the newest 2 distinct images of each service (current + one backup)
 // and anything sit/oat runs; older builds and their signatures are deleted
 // (scripts/cleanup-images.sh). It runs only after SIT passed its smoke test.
 // Deploys: ansible/deploy.yml verifies every signature before touching the

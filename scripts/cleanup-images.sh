@@ -1,14 +1,17 @@
 #!/bin/bash
-# Delete old images from the local registry, keeping the newest KEEP builds of
-# each image (default 2: the current build plus one to roll back to).
+# Delete old images from the local registry, keeping the newest KEEP distinct
+# images of each service (default 2: the current image plus one different
+# image to roll back to). Builds of unchanged code produce the identical image
+# (same digest) under a new tag; those count once, so a run of pipeline-only
+# commits can't push the real backup out.
 #
 # Never deleted: the "latest" tag, any image that a Deployment (sit, oat) is
-# running, and anything sharing a digest with a kept tag. Each deleted image's
-# cosign signature (tag sha256-<digest>) goes too. Then the registry's garbage
+# running, and every tag of a kept image. Each deleted image's cosign
+# signature (tag sha256-<digest>) goes too. Then the registry's garbage
 # collector frees the layers nothing uses any more, and copies of deleted
 # builds are removed from minikube's Docker.
 #
-#   ./scripts/cleanup-images.sh             # keep the newest 2 builds
+#   ./scripts/cleanup-images.sh             # keep the newest 2 distinct images
 #   KEEP=3 ./scripts/cleanup-images.sh
 #   DRY_RUN=1 ./scripts/cleanup-images.sh   # only show what would be deleted
 #
@@ -40,7 +43,7 @@ delete_manifest() {  # <repo> <digest> <label>
   else echo "   already gone: $3"; fi
 }
 
-echo "=> Registry cleanup: keep the newest $KEEP builds per image$([ "$DRY_RUN" = 1 ] && echo ' (dry run)')"
+echo "=> Registry cleanup: keep the newest $KEEP distinct images per service$([ "$DRY_RUN" = 1 ] && echo ' (dry run)')"
 size_before=$(kubectl -n registry exec deploy/registry -- du -sh /var/lib/registry | cut -f1)
 
 # Digests the cluster runs (Deployments are pinned to image@sha256:...).
@@ -55,19 +58,23 @@ for repo in $(curl -sf "$REG/v2/_catalog?n=1000" | jq -r '.repositories[]'); do
 
   # "<created> <tag> <digest>", newest first
   sorted=$(for t in $builds; do d=$(digest_of "$repo" "$t"); echo "$(created_of "$repo" "$d") $t $d"; done | sort -r)
-  keep=$( { head -n "$KEEP" <<<"$sorted" | awk '{print $3}'
+  # The newest KEEP distinct digests, plus latest and whatever is running.
+  keep=$( { awk '!seen[$3]++ {print $3}' <<<"$sorted" | head -n "$KEEP"
             grep -qx latest <<<"$tags" && digest_of "$repo" latest
             echo "$in_use"; } | sort -u)
 
   gone=""
   while read -r _ tag dgst; do
     [ -n "$tag" ] || continue
-    if grep -qx "$dgst" <<<"$keep"; then
-      echo "   keep $repo:$tag (same image as a kept tag, or running)"; continue
-    fi
+    grep -qx "$dgst" <<<"$keep" && continue
+    deleted_tags+=("$repo:$tag")
+    # Several old tags can share one image; deleting it removes all of them.
+    if grep -qx "$dgst" <<<"$gone"; then echo "   deleted $repo:$tag (same image)"; continue; fi
     delete_manifest "$repo" "$dgst" "$repo:$tag"
-    gone+="$dgst"$'\n'; deleted_tags+=("$repo:$tag")
-  done < <(tail -n +"$((KEEP + 1))" <<<"$sorted")
+    gone+="$dgst"$'\n'
+  done <<<"$sorted"
+  kept=$(while read -r _ t d; do grep -qx "$d" <<<"$keep" && printf '%s(%s) ' "$t" "${d:7:12}"; done <<<"$sorted")
+  echo "   $repo keeps: $kept"
 
   # Signatures whose image no longer exists (just deleted, or deleted earlier).
   remaining=$( { awk '{print $3}' <<<"$sorted"; echo "$keep"; } | sort -u)
@@ -86,7 +93,7 @@ if [ "$DRY_RUN" = 1 ]; then echo "Dry run: nothing deleted."; exit 0; fi
 
 echo "=> Registry garbage collection (frees unused layers)"
 kubectl -n registry exec deploy/registry -- registry garbage-collect /etc/docker/registry/config.yml 2>&1 \
-  | grep -E 'blobs marked|eligible for deletion' || true
+  | grep -E 'blobs marked' || true
 size_after=$(kubectl -n registry exec deploy/registry -- du -sh /var/lib/registry | cut -f1)
 
 # minikube's Docker (where images are built) keeps its own copy of every

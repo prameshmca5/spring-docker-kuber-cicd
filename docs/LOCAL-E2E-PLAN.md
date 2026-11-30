@@ -89,7 +89,7 @@ The registry is a **`registry:2` Deployment inside minikube** (`k8s/registry.yam
 
 - Inside the cluster, images are `localhost:5000/<image>:<sha>`.
 - From the Mac (cosign, helm push, curl), use `localhost:5001`. The `registry-forward` socat container on the `minikube` Docker network forwards it to the node's port 5000. It restarts with Docker. `kubectl port-forward` hung, and minikube's own published port changes on every restart.
-- **Cleanup** (`scripts/cleanup-images.sh`, pipeline stage 7): keeps the newest 2 builds of each image (current + one backup), `latest`, and anything `sit`/`oat` runs. Older builds and their cosign signatures are deleted, then `registry garbage-collect` frees the layers (never with `--delete-untagged`: cosign v3 keeps each signature as an untagged manifest under the `sha256-<digest>` tag, and registry 2.8 would delete it). Unused local copies in minikube's Docker are removed too. `DRY_RUN=1` previews.
+- **Cleanup** (`scripts/cleanup-images.sh`, pipeline stage 7): keeps the newest 2 distinct images of each service (current + one backup; rebuilds of unchanged code are the identical image and count once), `latest`, and anything `sit`/`oat` runs. Older builds and their cosign signatures are deleted, then `registry garbage-collect` frees the layers (never with `--delete-untagged`: cosign v3 keeps each signature as an untagged manifest under the `sha256-<digest>` tag, and registry 2.8 would delete it). Unused local copies in minikube's Docker are removed too. `DRY_RUN=1` previews.
 - Fix the problems listed above: images get the registry prefix and SHA tags, `pullPolicy: IfNotPresent`, and auth-service gets added.
 
 **Done when:** one service is built, pushed, and pulled by a pod in `sit` from `localhost:5000`.
@@ -252,7 +252,7 @@ Start with steps 2, 6 and 8 only, then add the scanners one at a time. Set each 
 > - **Concurrency:** `lock('deploy-sit'|'deploy-oat')` keeps one deploy per environment at a time. Milestones make the newest build win:
 >   an older build still waiting for its turn, or for approval, is aborted once a newer one passes the same point. A deploy that has started is never interrupted.
 > - **OAT later / roll back:** on an aborted or older build, **Restart from Stage** → `8 Approve OAT` (or `5 Deploy SIT`) reuses that build's commit and
->   signed images without rebuilding. Note that restarting from stage 9 would skip the approval. Only the newest 2 builds keep their images. Or run the playbook with the tag from the build name (`#N <tag>`).
+>   signed images without rebuilding. Note that restarting from stage 9 would skip the approval. Only the newest 2 distinct images are kept. Or run the playbook with the tag from the build name (`#N <tag>`).
 
 ### Phase 8 (optional): Extras
 
