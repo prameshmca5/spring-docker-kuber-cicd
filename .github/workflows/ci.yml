@@ -38,11 +38,15 @@ jobs:
       # so Docker's "credsStore": "desktop" fails even for anonymous
       # pulls of public base images. Use a job-local copy of the Docker
       # config without credential helpers, keeping contexts and plugins.
+      # With no auth entries at all, the CLI auto-detects the platform
+      # store (osxkeychain) again, so keep one empty entry to force the
+      # plain file store.
       - name: Docker config without keychain
         run: |
           D="$RUNNER_TEMP/docker-config"
           mkdir -p "$D"
-          jq 'del(.credsStore, .credHelpers, .auths)' ~/.docker/config.json > "$D/config.json"
+          jq 'del(.credsStore, .credHelpers) | .auths = {"localhost:5000": {}}' \
+            ~/.docker/config.json > "$D/config.json"
           for sub in contexts cli-plugins; do
             [ -e ~/.docker/$sub ] && ln -sfn ~/.docker/$sub "$D/$sub"
           done
