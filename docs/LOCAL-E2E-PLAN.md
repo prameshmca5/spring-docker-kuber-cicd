@@ -45,7 +45,7 @@ The runner must live on the Mac: GitHub's cloud runners cannot reach a cluster o
 | What | Where |
 |---|---|
 | Website | http://sit.banking.localhost, http://oat.banking.localhost (register, then log in) |
-| Pipeline (stages 1–9), approvals, test results | http://localhost:9090/job/banking-cicd/ (Jenkins; log in with your Jenkins user) |
+| Pipeline (stages 1–10), approvals, test results | http://localhost:9090/job/banking-cicd/ (Jenkins; log in with your Jenkins user) |
 | SonarQube / Vault | http://localhost:9000 / http://localhost:8200/ui (token `root`) |
 | Cluster | `k9s -n sit`, `minikube dashboard`, `kubectl get pods -n sit` |
 
@@ -89,6 +89,7 @@ The registry is a **`registry:2` Deployment inside minikube** (`k8s/registry.yam
 
 - Inside the cluster, images are `localhost:5000/<image>:<sha>`.
 - From the Mac (cosign, helm push, curl), use `localhost:5001`. The `registry-forward` socat container on the `minikube` Docker network forwards it to the node's port 5000. It restarts with Docker. `kubectl port-forward` hung, and minikube's own published port changes on every restart.
+- **Cleanup** (`scripts/cleanup-images.sh`, pipeline stage 7): keeps the newest 2 builds of each image (current + one backup), `latest`, and anything `sit`/`oat` runs. Older builds and their cosign signatures are deleted, then `registry garbage-collect` frees the layers (never with `--delete-untagged`: cosign v3 keeps each signature as an untagged manifest under the `sha256-<digest>` tag, and registry 2.8 would delete it). Unused local copies in minikube's Docker are removed too. `DRY_RUN=1` previews.
 - Fix the problems listed above: images get the registry prefix and SHA tags, `pullPolicy: IfNotPresent`, and auth-service gets added.
 
 **Done when:** one service is built, pushed, and pulled by a pod in `sit` from `localhost:5000`.
@@ -242,7 +243,7 @@ Start with steps 2, 6 and 8 only, then add the scanners one at a time. Set each 
 >   `~/.jenkins-config-backup.tgz`, updates the plugins (`jenkins/plugins.txt` plus everything already installed), creates the job from
 >   `jenkins/banking-cicd.xml`, and starts build #1 so polling has a baseline.
 > - **Pipeline** (`Jenkinsfile`): 1 Checkout → 2 Maven build + tests → 3 Build + push images → 4 Sign images → 5 Deploy SIT →
->   6 Smoke test SIT → 7 Approve OAT → 8 Deploy OAT → 9 Smoke test OAT. Deploy and smoke test are separate runs of the same playbook
+>   6 Smoke test SIT → 7 Clean up old images → 8 Approve OAT → 9 Deploy OAT → 10 Smoke test OAT. Deploy and smoke test are separate runs of the same playbook
 >   (`--skip-tags smoke` / `--tags smoke`).
 > - **Trigger:** Jenkins polls the GitHub branch every 2 minutes, because GitHub can't reach this Mac for webhooks. "Build Now" runs it by hand.
 > - **Approve OAT:** open the build → stage 7 → **Deploy to OAT** (or Abort). It waits up to 7 days.
@@ -250,8 +251,8 @@ Start with steps 2, 6 and 8 only, then add the scanners one at a time. Set each 
 >   (stage graph, with each step's log); **Test Result** (Maven tests and their trend); **Artifacts** → `images.txt` (the signed digests).
 > - **Concurrency:** `lock('deploy-sit'|'deploy-oat')` keeps one deploy per environment at a time. Milestones make the newest build win:
 >   an older build still waiting for its turn, or for approval, is aborted once a newer one passes the same point. A deploy that has started is never interrupted.
-> - **OAT later / roll back:** on an aborted or older build, **Restart from Stage** → `7 Approve OAT` (or `5 Deploy SIT`) reuses that build's commit and
->   signed images without rebuilding. Note that restarting from stage 8 would skip the approval. Or run the playbook with the tag from the build name (`#N <tag>`).
+> - **OAT later / roll back:** on an aborted or older build, **Restart from Stage** → `8 Approve OAT` (or `5 Deploy SIT`) reuses that build's commit and
+>   signed images without rebuilding. Note that restarting from stage 9 would skip the approval. Only the newest 2 builds keep their images. Or run the playbook with the tag from the build name (`#N <tag>`).
 
 ### Phase 8 (optional): Extras
 

@@ -3,10 +3,13 @@
 // One stage per step, so Stage View and Pipeline Graph show the whole flow:
 //
 //   1 Checkout → 2 Maven build + tests → 3 Build + push images → 4 Sign images
-//   → 5 Deploy SIT → 6 Smoke test SIT → 7 Approve OAT (waits for you)
-//   → 8 Deploy OAT → 9 Smoke test OAT
+//   → 5 Deploy SIT → 6 Smoke test SIT → 7 Clean up old images
+//   → 8 Approve OAT (waits for you) → 9 Deploy OAT → 10 Smoke test OAT
 //
 // Images: localhost:5000/<image>:<12-char git SHA>, each digest cosign-signed.
+// Stage 7 keeps the newest 2 builds of each image (this one plus one backup)
+// and anything sit/oat runs; older builds and their signatures are deleted
+// (scripts/cleanup-images.sh). It runs only after SIT passed its smoke test.
 // Deploys: ansible/deploy.yml verifies every signature before touching the
 // cluster and pins Deployments to the verified digests. The smoke test runs
 // in the namespace and also loads the website through the ingress.
@@ -18,13 +21,14 @@
 //
 // Triggered by polling GitHub every 2 minutes (GitHub can't reach this Mac
 // for webhooks), or with "Build Now".
-// OAT later: if stage 7 was aborted, open that build → "Restart from Stage"
-// → 7 Approve OAT, to get the prompt again without rebuilding (its images
-// are still in the registry). Roll back: restart an older build from
-// "5 Deploy SIT" or "7 Approve OAT", or run the playbook with its tag.
+// OAT later: if stage 8 was aborted, open that build → "Restart from Stage"
+// → 8 Approve OAT, to get the prompt again without rebuilding (its images
+// stay in the registry while it is one of the newest 2 builds, or running).
+// Roll back: restart the previous build from "5 Deploy SIT" or
+// "8 Approve OAT", or run the playbook with its tag.
 
 def deploy(String envName, String tagArgs) {
-  // "Restart from Stage" (e.g. from 7 Approve OAT on an aborted build) skips
+  // "Restart from Stage" (e.g. from 8 Approve OAT on an aborted build) skips
   // stage 1, so IMAGE_TAG isn't set. The restarted build keeps the original
   // commit, so check it out again and take the tag from it.
   if (!env.IMAGE_TAG) {
@@ -86,26 +90,31 @@ pipeline {
         // launchd job can't always open. Use a copy of the Docker config
         // without credential helpers; the one empty auth entry stops the CLI
         // from auto-detecting the keychain again.
-        sh '''
-          T="${WORKSPACE_TMP:-$WORKSPACE@tmp}"
-          D="$T/docker-config"
-          mkdir -p "$D"
-          jq 'del(.credsStore, .credHelpers) | .auths = {"localhost:5000": {}}' \
-            ~/.docker/config.json > "$D/config.json"
-          for sub in contexts cli-plugins; do
-            [ -e ~/.docker/$sub ] && ln -sfn ~/.docker/$sub "$D/$sub"
-          done
-          DOCKER_CONFIG="$D" PREBUILT=1 IMAGES_FILE="$T/images.txt" ./build-images.sh
-          cp "$T/images.txt" images.txt
-          cat images.txt
-        '''
+        // lock('registry'): pushes never overlap stage 7's garbage collection.
+        lock('registry') {
+          sh '''
+            T="${WORKSPACE_TMP:-$WORKSPACE@tmp}"
+            D="$T/docker-config"
+            mkdir -p "$D"
+            jq 'del(.credsStore, .credHelpers) | .auths = {"localhost:5000": {}}' \
+              ~/.docker/config.json > "$D/config.json"
+            for sub in contexts cli-plugins; do
+              [ -e ~/.docker/$sub ] && ln -sfn ~/.docker/$sub "$D/$sub"
+            done
+            DOCKER_CONFIG="$D" PREBUILT=1 IMAGES_FILE="$T/images.txt" ./build-images.sh
+            cp "$T/images.txt" images.txt
+            cat images.txt
+          '''
+        }
         archiveArtifacts artifacts: 'images.txt', fingerprint: true
       }
     }
 
     stage('4 Sign images') {
       steps {
-        sh './scripts/sign-images.sh images.txt'
+        lock('registry') {
+          sh './scripts/sign-images.sh images.txt'
+        }
       }
     }
 
@@ -127,7 +136,19 @@ pipeline {
       }
     }
 
-    stage('7 Approve OAT') {
+    stage('7 Clean up old images') {
+      steps {
+        // Keep this build, one backup, and whatever sit/oat run. A cleanup
+        // problem marks the stage unstable (yellow) but doesn't block OAT.
+        catchError(buildResult: 'SUCCESS', stageResult: 'UNSTABLE') {
+          lock('registry') {
+            sh 'KEEP=2 ./scripts/cleanup-images.sh'
+          }
+        }
+      }
+    }
+
+    stage('8 Approve OAT') {
       steps {
         timeout(time: 7, unit: 'DAYS') {
           input message: "Deploy ${env.IMAGE_TAG} to OAT?", ok: 'Deploy to OAT'
@@ -137,7 +158,7 @@ pipeline {
       }
     }
 
-    stage('8 Deploy OAT') {
+    stage('9 Deploy OAT') {
       steps {
         lock(resource: 'deploy-oat', inversePrecedence: true) {
           milestone(4)
@@ -149,7 +170,7 @@ pipeline {
       }
     }
 
-    stage('9 Smoke test OAT') {
+    stage('10 Smoke test OAT') {
       steps {
         lock(resource: 'deploy-oat', inversePrecedence: true) {
           milestone(5)
