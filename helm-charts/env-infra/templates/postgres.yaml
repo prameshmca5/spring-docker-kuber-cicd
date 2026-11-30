@@ -64,16 +64,24 @@ spec:
                   key: password
             - name: PGDATA
               value: /var/lib/postgresql/data/pgdata
+          # TCP probes only, same reasoning as MySQL: pg_isready timed out under
+          # load, and failed readiness made apps' connections get refused.
+          # The official image's init server listens on the Unix socket only,
+          # so TCP 5432 opens once the real server is up.
           readinessProbe:
-            exec:
-              command: ["pg_isready", "-U", "postgres", "-h", "127.0.0.1"]
-            initialDelaySeconds: 10
-            periodSeconds: 5
+            tcpSocket:
+              port: 5432
+            initialDelaySeconds: 5
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 3
           livenessProbe:
-            exec:
-              command: ["pg_isready", "-U", "postgres", "-h", "127.0.0.1"]
+            tcpSocket:
+              port: 5432
             initialDelaySeconds: 30
-            periodSeconds: 15
+            periodSeconds: 20
+            timeoutSeconds: 5
+            failureThreshold: 6
           resources:
             {{- toYaml .Values.postgres.resources | nindent 12 }}
           volumeMounts:

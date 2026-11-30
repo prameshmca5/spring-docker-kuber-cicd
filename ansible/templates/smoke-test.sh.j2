@@ -9,6 +9,14 @@ code() { curl -s -o /tmp/body -m 15 -w '%{http_code}' "$@"; }
 c=$(code $GW/actuator/health); echo "$c GET /actuator/health"
 [ "$c" = 200 ] || fail=1
 
+# Each service's own health, called directly. The overall status includes
+# the DataSource check, so 200 means running AND connected to its database
+# (a DOWN dependency returns 503).
+for s in {% for s in services %}{{ s.name }}:{{ s.port }} {% endfor %}{{ auth.service }}:{{ auth.port }}; do
+  c=$(code "http://$s/actuator/health"); echo "$c health ${s%%:*} $(grep -o '"status":"[A-Z_]*"' /tmp/body | head -1)"
+  [ "$c" = 200 ] || fail=1
+done
+
 # Register + log in through the gateway (auth route has no JWT filter).
 c=$(code -X POST -H 'Content-Type: application/json' \
   -d "{\"username\":\"$USER\",\"email\":\"$USER@example.test\",\"password\":\"$PASS\"}" \
@@ -23,9 +31,23 @@ if [ "$c" != 200 ] || [ -z "$TOKEN" ]; then
   echo "login failed: $(head -c 300 /tmp/body)"; exit 1
 fi
 
+# The website the way a browser reaches it: ingress controller (routed by
+# host name) → frontend nginx → /api/ proxied to the gateway → auth-service.
+WEB={{ ingress_controller }}
+HOST={{ web_host }}
+c=$(code -H "Host: $HOST" $WEB/); echo "$c GET http://$HOST/"
+{ [ "$c" = 200 ] && grep -q 'id="root"' /tmp/body; } || { echo "   not the React app: $(head -c 200 /tmp/body)"; fail=1; }
+
+c=$(code -H "Host: $HOST" -X POST -H 'Content-Type: application/json' \
+  -d "{\"username\":\"$USER\",\"password\":\"$PASS\"}" \
+  $WEB/api/v1/auth/login); echo "$c POST http://$HOST/api/v1/auth/login"
+{ [ "$c" = 200 ] && grep -q '"token"' /tmp/body; } || fail=1
+
 # Every service route with the token. 000/5xx = backend down or broken;
 # 401/403 = gateway rejected a token auth-service issued (JWT secret mismatch).
-# 404/405/400 are fine: the route reached the service.
+# 404/405/400 are accepted: no handler at that exact path. On master,
+# account/customer/transaction have no REST controllers, so 404 is expected
+# there; their health is proven by the direct /actuator/health checks above.
 for p in {{ smoke_paths | reject('search', '^/(actuator|api/v1/auth)') | join(' ') }}; do
   c=$(code -H "Authorization: Bearer $TOKEN" $GW$p); echo "$c GET $p"
   case "$c" in 000|5*|401|403) fail=1 ;; esac

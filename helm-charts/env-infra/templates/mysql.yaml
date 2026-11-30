@@ -60,16 +60,25 @@ spec:
                 secretKeyRef:
                   name: mysql-credentials
                   key: password
+          # TCP probes only. Exec probes (mysqladmin ping) timed out when many
+          # JVMs were starting: liveness restarted MySQL, and readiness pulled
+          # it out of the Service so apps got "connection refused" and crashed.
+          # The official image initializes with networking disabled and only
+          # opens 3306 for the real server, so an open port means ready.
           readinessProbe:
-            exec:
-              command: ["sh", "-c", "mysqladmin ping -h 127.0.0.1 -uroot -p\"$MYSQL_ROOT_PASSWORD\" --silent"]
-            initialDelaySeconds: 15
-            periodSeconds: 5
+            tcpSocket:
+              port: 3306
+            initialDelaySeconds: 10
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 3
           livenessProbe:
-            exec:
-              command: ["sh", "-c", "mysqladmin ping -h 127.0.0.1 -uroot -p\"$MYSQL_ROOT_PASSWORD\" --silent"]
+            tcpSocket:
+              port: 3306
             initialDelaySeconds: 60
-            periodSeconds: 15
+            periodSeconds: 20
+            timeoutSeconds: 5
+            failureThreshold: 6
           resources:
             {{- toYaml .Values.mysql.resources | nindent 12 }}
           volumeMounts:

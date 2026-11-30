@@ -15,16 +15,17 @@ wait_timeout: 900                  # seconds per rollout wait
 # Services deployed with helm-charts/banking-service + values-<name>.yaml.
 # db: mysql | postgres | none   (hosts are the env-infra Services "mysql" / "postgres")
 # jwt: true  → also gets JWT_SECRET (must match auth-service)
+# port: the Service port from values-<name>.yaml (used by the smoke test).
 services:
-  - {name: discovery-server,     db: none}
-  - {name: account-service,      db: mysql,    db_name: account_db}
-  - {name: customer-service,     db: postgres, db_name: customer_db}
-  - {name: transaction-service,  db: mysql,    db_name: transaction_db}
-  - {name: notification-service, db: mysql,    db_name: notification_db}
-  - {name: payment-service,      db: mysql,    db_name: payment_db}
-  - {name: common-service,       db: mysql,    db_name: common_db}
-  - {name: employee-service,     db: postgres, db_name: employee_db}
-  - {name: api-gateway,          db: none,     jwt: true}
+  - {name: discovery-server,     port: 8761, db: none}
+  - {name: account-service,      port: 8081, db: mysql,    db_name: account_db}
+  - {name: customer-service,     port: 8082, db: postgres, db_name: customer_db}
+  - {name: transaction-service,  port: 8083, db: mysql,    db_name: transaction_db}
+  - {name: notification-service, port: 8084, db: mysql,    db_name: notification_db}
+  - {name: payment-service,      port: 8085, db: mysql,    db_name: payment_db}
+  - {name: common-service,       port: 8087, db: mysql,    db_name: common_db}
+  - {name: employee-service,     port: 8086, db: postgres, db_name: employee_db}
+  - {name: api-gateway,          port: 8080, db: none,     jwt: true}
 
 # Charts with their own templates. Release names matter:
 # api-gateway routes /api/v1/auth/** to springbootapp-auth-springbootapp-chart:8089.
@@ -33,11 +34,21 @@ auth:
   chart: springbootapp-auth
   image: springbootapps-auth-service
   db_name: auth_db
+  service: springbootapp-auth-springbootapp-chart
+  port: 8089
 
 frontend:
   release: springbootapp-frontend
   chart: springbootapp-frontend
   image: springbootapps-react-frontend
+
+# Website URL per environment: http://sit.banking.localhost, http://oat.banking.localhost
+# macOS and browsers resolve any *.localhost name to 127.0.0.1, so no
+# /etc/hosts entries are needed. scripts/ingress.sh forwards the Mac's port 80
+# to the minikube ingress controller, which routes by this host name.
+web_domain: banking.localhost
+web_host: "{{ env }}.{{ web_domain }}"
+ingress_controller: http://ingress-nginx-controller.ingress-nginx.svc.cluster.local
 
 # Smoke test (ansible/templates/smoke-test.sh.j2): logs in through the gateway,
 # then calls each service route with the token. Fails on 000/5xx and on

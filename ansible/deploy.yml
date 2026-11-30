@@ -34,6 +34,20 @@
           - tag is defined and (tag | string | length) > 0
         fail_msg: "Usage: ansible-playbook ansible/deploy.yml -e env=sit|oat -e tag=<image tag>"
         quiet: true
+      tags: [always]
+
+    # Without the helm-diff plugin, kubernetes.core.helm only upgrades when the
+    # chart version or the passed values change, so a template-only edit (e.g.
+    # new probes) was silently skipped. Passing a hash of each chart's files as
+    # a value makes any chart change trigger an upgrade; unchanged charts still
+    # report "ok", so re-runs stay idempotent.
+    - name: Fingerprint charts
+      ansible.builtin.set_fact:
+        chart_fp: >-
+          {{ chart_fp | default({}) | combine({item: lookup('ansible.builtin.pipe',
+             'cd ' ~ ((charts ~ '/' ~ item) | quote) ~
+             ' && find . -type f | LC_ALL=C sort | xargs shasum -a 256 | shasum -a 256 | cut -c1-16')}) }}
+      loop: [env-infra, banking-service, springbootapp-auth, springbootapp-frontend]
 
     # ── 1. Resolve digests and verify signatures (no cluster changes yet) ──
     - name: Resolve digest of each image at tag {{ tag }}
@@ -126,30 +140,44 @@
         name: env-infra
         chart_ref: "{{ charts }}/env-infra"
         release_namespace: "{{ ns }}"
+        values:
+          chartFingerprint: "{{ chart_fp['env-infra'] }}"
         wait: true
-        wait_timeout: "{{ wait_timeout }}s"
+        timeout: "{{ wait_timeout }}s"
 
     # ── 4. Services (all pinned to the verified digests) ──
+    # The per-service values file is merged into `values` instead of being
+    # passed as values_files: without helm-diff, the module compares the
+    # release's stored values with `values` only, so values_files made every
+    # re-run report "changed" and create a new (identical) Helm revision.
     - name: discovery-server first (everything registers with it)
       kubernetes.core.helm:
         name: discovery-server
         chart_ref: "{{ charts }}/banking-service"
         release_namespace: "{{ ns }}"
-        values_files: ["{{ charts }}/banking-service/values-discovery-server.yaml"]
-        values:
-          image: {tag: "{{ tag }}", digest: "{{ digests['springbootapps-discovery-server'] }}"}
+        values: >-
+          {{ lookup('ansible.builtin.file', charts ~ '/banking-service/values-discovery-server.yaml') | from_yaml
+             | combine({'image': {'tag': tag, 'digest': digests['springbootapps-discovery-server']},
+                        'chartFingerprint': chart_fp['banking-service']}, recursive=True) }}
         wait: true
-        wait_timeout: "{{ wait_timeout }}s"
+        timeout: "{{ wait_timeout }}s"
 
-    - name: Other services (rollouts are awaited together below)
+    # One at a time, each waiting until Ready. Starting all JVMs together on
+    # the laptop's 6 CPUs starved everything (including the other environment):
+    # probes timed out, pods restarted, apps lost their DB connections. Alone,
+    # each service boots in well under a minute, so the total time is similar.
+    - name: Other services, one at a time
       kubernetes.core.helm:
         name: "{{ item.name }}"
         chart_ref: "{{ charts }}/banking-service"
         release_namespace: "{{ ns }}"
-        values_files: ["{{ charts }}/banking-service/values-{{ item.name }}.yaml"]
-        values:
-          image: {tag: "{{ tag }}", digest: "{{ digests['springbootapps-' ~ item.name] }}"}
-          appConfig: "{{ {} if item.db == 'none' else {'DB_HOST': item.db, 'DB_NAME': item.db_name} }}"
+        values: >-
+          {{ lookup('ansible.builtin.file', charts ~ '/banking-service/values-' ~ item.name ~ '.yaml') | from_yaml
+             | combine({'image': {'tag': tag, 'digest': digests['springbootapps-' ~ item.name]},
+                        'appConfig': ({} if item.db == 'none' else {'DB_HOST': item.db, 'DB_NAME': item.db_name}),
+                        'chartFingerprint': chart_fp['banking-service']}, recursive=True) }}
+        wait: true
+        timeout: "{{ wait_timeout }}s"
       loop: "{{ services | rejectattr('name', 'equalto', 'discovery-server') | list }}"
       loop_control: {label: "{{ item.name }}"}
 
@@ -160,12 +188,15 @@
         release_namespace: "{{ ns }}"
         values:
           image: {tag: "{{ tag }}", digest: "{{ digests[auth.image] }}"}
+          chartFingerprint: "{{ chart_fp['springbootapp-auth'] }}"
           eurekaFromGlobalConfig: true
           appConfig:
             SPRING_DATASOURCE_URL: "jdbc:postgresql://postgres:5432/{{ auth.db_name }}"
             SPRING_DATASOURCE_USERNAME: postgres
             SPRING_DATASOURCE_PASSWORD: null   # remove the chart default; comes from the Secret
             SERVER_PORT: "8089"
+        wait: true
+        timeout: "{{ wait_timeout }}s"
 
     - name: frontend
       kubernetes.core.helm:
@@ -174,9 +205,15 @@
         release_namespace: "{{ ns }}"
         values:
           image: {tag: "{{ tag }}", digest: "{{ digests[frontend.image] }}"}
-          ingress: {enabled: false}
+          chartFingerprint: "{{ chart_fp['springbootapp-frontend'] }}"
+          ingress:
+            enabled: true
+            className: nginx
+            hosts: [{host: "{{ web_host }}", paths: [{path: /, pathType: Prefix}]}]
+        wait: true
+        timeout: "{{ wait_timeout }}s"
 
-    # ── 5. Wait for every rollout ──
+    # ── 5. Final check: every Deployment in the namespace rolled out ──
     - name: List Deployments in {{ ns }}
       kubernetes.core.k8s_info:
         kind: Deployment
@@ -190,7 +227,11 @@
       changed_when: false
 
     # ── 6. Smoke test through the gateway, from inside the namespace ──
+    # Tagged "smoke" so the pipeline can show deploy and test as separate
+    # stages: --skip-tags smoke deploys, --tags smoke only tests. With no
+    # tags given, one run does both.
     - name: Remove previous smoke-test Job
+      tags: [smoke]
       kubernetes.core.k8s:
         api_version: batch/v1
         kind: Job
@@ -201,6 +242,7 @@
         delete_options: {propagationPolicy: Background}
 
     - name: Run smoke-test Job
+      tags: [smoke]
       kubernetes.core.k8s:
         definition:
           apiVersion: batch/v1
@@ -217,6 +259,7 @@
                     command: [sh, -c, "{{ lookup('ansible.builtin.template', 'smoke-test.sh.j2') }}"]
 
     - name: Wait for smoke test, then show its output
+      tags: [smoke]
       block:
         - name: Wait for smoke test to finish (pass or fail)
           kubernetes.core.k8s_info:

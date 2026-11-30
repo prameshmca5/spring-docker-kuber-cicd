@@ -33,4 +33,6 @@ globalConfig:
   MYSQL_HOST: "mysql"
   POSTGRES_HOST: "postgres"
   # Without this the JVM caps the heap at 25% of the container limit.
-  JAVA_TOOL_OPTIONS: "-XX:MaxRAMPercentage=75"
+  # 60% (≈307 MB of 512 Mi) leaves ~200 MB for metaspace, threads and code
+  # cache, which Spring Cloud services need; 75% risked OOM kills under load.
+  JAVA_TOOL_OPTIONS: "-XX:MaxRAMPercentage=60"
