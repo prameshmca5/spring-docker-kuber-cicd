@@ -46,14 +46,16 @@ Get each phase working before starting the next. The "Done when" line is the che
 
 ### Phase 1: Toolchain and cluster sizing
 
-- Docker Desktop: give it at least 12 GB RAM and 6 CPUs. SonarQube, 10 Spring services, the databases and Kafka add up fast.
-- Recreate minikube with explicit resources, but only if pods start getting OOMKilled:
-  `minikube start --driver=docker --cpus=6 --memory=10g --addons=registry,ingress,metrics-server`
-- Otherwise run `minikube addons enable registry` and `minikube addons enable ingress`.
-- Optional: `brew install hashicorp/tap/vault`, then `ansible-galaxy collection install kubernetes.core`.
+- Docker Desktop: **22 GB** RAM (`MemoryMiB` 22528). At 32 GB, which is all of the Mac's memory, the Mac stalled. At 16 GB, `sit` and `oat` don't fit together.
+- minikube: **12 GB / 6 CPUs, Docker runtime**. `--container-runtime=docker` is required, because newer minikube versions default to containerd,
+  and `build-images.sh` builds inside the node's Docker daemon. The script now refuses to run on any other runtime.
+  `minikube start --driver=docker --container-runtime=docker --kubernetes-version=v1.35.1 --cpus=6 --memory=12g --addons=ingress,metrics-server`
+  (v1.35.1's Docker-runtime image bundle is already cached on this Mac. v1.37's took minutes per 20 MB to download.)
+- After creating the cluster, run `./scripts/registry.sh`. Don't enable the minikube `registry` add-on (see Phase 2).
+- Optional: `brew install hashicorp/tap/vault`. The `kubernetes.core` collection and the Python `kubernetes` library are already installed.
 
-**Memory budget:** about 10 services × ~400 MB × 2 namespaces, plus 7 dedicated DBs and Kafka, is more than a laptop should run at once. Pick one:
-use one shared MySQL/Postgres per namespace instead of 7 dedicated DBs, set `resources.requests/limits` + `-XX:MaxRAMPercentage=75`, and scale `sit` to 0 while testing `oat`.
+**Memory budget:** each environment runs one shared MySQL, one Postgres and one Kafka, instead of 7 dedicated DBs, plus the 10 services at
+256–512 Mi each with `-XX:MaxRAMPercentage=75`. That's about 5 GB per environment, so `sit` and `oat` run together in the 12 GB cluster.
 
 **Done when:** `kubectl get pods -n kube-system` shows `registry-*` and `ingress-nginx-*` running.
 

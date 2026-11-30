@@ -27,6 +27,17 @@ fi
 # Build with minikube's Docker daemon, so "localhost:5000" is the node's
 # registry-proxy and no insecure-registry setup is needed.
 if command -v minikube >/dev/null 2>&1; then
+  # Images are built by the node's Docker daemon. With the containerd runtime
+  # (minikube's default in newer versions) docker-env falls back to an
+  # experimental buildkit path that fails, so stop early with a clear message.
+  RUNTIME="$(kubectl get nodes -o jsonpath='{.items[0].status.nodeInfo.containerRuntimeVersion}' 2>/dev/null || true)"
+  case "$RUNTIME" in
+    docker://*) ;;
+    *) echo "ERROR: minikube must use the Docker container runtime (found '${RUNTIME:-unknown}')." >&2
+       echo "       Recreate it: minikube delete && minikube start --driver=docker --container-runtime=docker --kubernetes-version=v1.35.1 --cpus=6 --memory=12g --addons=ingress,metrics-server" >&2
+       echo "       then ./scripts/registry.sh" >&2
+       exit 1 ;;
+  esac
   eval "$(minikube docker-env --shell bash)"
 fi
 
