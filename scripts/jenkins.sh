@@ -1,7 +1,8 @@
 #!/bin/bash
 # Set up (or repair) the local Jenkins that runs the CI/CD pipeline (Jenkinsfile).
 #
-#   http://localhost:9090   job "banking-cicd"   (log in with your Jenkins user)
+#   http://localhost:9090   jobs banking-backend, banking-frontend, banking-infra
+#                           (log in with your Jenkins user)
 #
 # - Jenkins LTS from Homebrew, run as a launchd agent (local.jenkins) on
 #   127.0.0.1:9090 with JENKINS_HOME=~/.jenkins, so existing users, jobs and
@@ -11,7 +12,10 @@
 #   plugin to the latest version that fits this Jenkins (like "Update all" in
 #   the UI). Updating only the new ones isn't enough after a Jenkins upgrade:
 #   they need newer versions of plugins that are already there.
-# - Creates the banking-cicd job from jenkins/banking-cicd.xml if it is missing.
+# - Creates the three jobs from jenkins/job.xml.tmpl if missing, each reacting
+#   only to its own folders, and disables the old all-in-one job banking-cicd
+#   (its history stays). 4 executors: each job can hold one while it waits
+#   for OAT approval, and one more keeps working.
 #
 # Safe to re-run. Stop:  launchctl bootout gui/$(id -u)/local.jenkins
 set -euo pipefail
@@ -26,7 +30,6 @@ WAR="$BREW/opt/jenkins-lts/libexec/jenkins.war"
 JAVA="$BREW/opt/openjdk@21/bin/java"
 PM_VERSION=2.16.0
 PM_JAR="$HOME/.cache/jenkins-plugin-manager/jenkins-plugin-manager-$PM_VERSION.jar"
-JOB_DIR="$JENKINS_HOME/jobs/banking-cicd"
 
 [ -f "$WAR" ] || { echo "=> Installing Jenkins LTS"; brew install jenkins-lts; }
 mkdir -p "$JENKINS_HOME/plugins" "$JENKINS_HOME/logs"
@@ -61,11 +64,37 @@ installed="$(find "$JENKINS_HOME/plugins" -maxdepth 1 \( -name '*.jpi' -o -name 
 "$JAVA" -jar "$PM_JAR" --war "$WAR" --plugin-download-directory "$JENKINS_HOME/plugins" \
   --plugins $wanted $installed 2>&1 | tail -20
 
-if [ ! -f "$JOB_DIR/config.xml" ]; then
-  echo "=> Creating job banking-cicd"
-  mkdir -p "$JOB_DIR"
-  cp "$REPO_DIR/jenkins/banking-cicd.xml" "$JOB_DIR/config.xml"
+# Folders (Java regexes, one per line) whose changes start each job.
+BACKEND_MODULES='(discovery-server|api-gateway|account-service|customer-service|transaction-service|notification-service|payment-service|common-service|employee-service|auth-service)'
+regions_backend="$BACKEND_MODULES/.*
+helm-charts/(banking-service|springbootapp-auth)/.*
+pom\\.xml
+mvnw
+\\.mvn/.*"
+regions_frontend='react-frontend/.*
+helm-charts/springbootapp-frontend/.*'
+regions_infra='helm-charts/env-infra/.*'
+
+for group in backend frontend infra; do
+  dir="$JENKINS_HOME/jobs/banking-$group"
+  [ -f "$dir/config.xml" ] && continue
+  echo "=> Creating job banking-$group"
+  mkdir -p "$dir"
+  regions_var="regions_$group"
+  GROUP="$group" REGIONS="${!regions_var}" python3 - "$REPO_DIR/jenkins/job.xml.tmpl" > "$dir/config.xml" <<'PY'
+import os, sys
+from xml.sax.saxutils import escape
+t = open(sys.argv[1]).read()
+sys.stdout.write(t.replace('@GROUP@', os.environ['GROUP']).replace('@REGIONS@', escape(os.environ['REGIONS'])))
+PY
+done
+
+old="$JENKINS_HOME/jobs/banking-cicd/config.xml"
+if [ -f "$old" ] && grep -q '<disabled>false</disabled>' "$old"; then
+  echo "=> Disabling the old job banking-cicd (history kept)"
+  sed -i '' 's|<disabled>false</disabled>|<disabled>true</disabled>|' "$old"
 fi
+sed -i '' -E 's|<numExecutors>[0-9]+</numExecutors>|<numExecutors>4</numExecutors>|' "$JENKINS_HOME/config.xml"
 
 # Polling compares GitHub with the commit the last build checked out, so it
 # does nothing until one build has checked out (e.g. if the first build ran
@@ -73,13 +102,18 @@ fi
 # no such baseline. Runs inside Jenkins' own startup (init.groovy.d), so no
 # login or API token is needed. Does nothing once a build has checked out.
 mkdir -p "$JENKINS_HOME/init.groovy.d"
-cat > "$JENKINS_HOME/init.groovy.d/banking-cicd-first-build.groovy" <<'EOF'
-// Written by scripts/jenkins.sh: give SCM polling a baseline for banking-cicd.
-def job = jenkins.model.Jenkins.get().getItemByFullName('banking-cicd')
-def last = job?.getLastBuild()
-if (job != null && (last == null || (!last.isBuilding() && last.getSCMs().isEmpty()))) {
-  job.scheduleBuild2(0)
-  println 'banking-cicd: no checked-out build yet, scheduled one'
+rm -f "$JENKINS_HOME/init.groovy.d/banking-cicd-first-build.groovy"
+cat > "$JENKINS_HOME/init.groovy.d/banking-first-builds.groovy" <<'EOF'
+// Written by scripts/jenkins.sh: give SCM polling a baseline for each job.
+// A first build deploys all of that job's components (to SIT, then OAT after
+// approval); later builds deploy only what changed.
+['banking-backend', 'banking-frontend', 'banking-infra'].each { name ->
+  def job = jenkins.model.Jenkins.get().getItemByFullName(name)
+  def last = job?.getLastBuild()
+  if (job != null && (last == null || (!last.isBuilding() && last.getSCMs().isEmpty()))) {
+    job.scheduleBuild2(0)
+    println "${name}: no checked-out build yet, scheduled one"
+  }
 }
 EOF
 
@@ -123,4 +157,4 @@ for _ in $(seq 1 120); do
 done
 echo "   /login → HTTP $code"
 grep -E 'Jenkins is fully up|SEVERE' "$JENKINS_HOME/logs/launchd.log" | tail -5 || true
-echo "Ready.  http://localhost:$PORT/job/banking-cicd/   (log in with your Jenkins user)"
+echo "Ready.  http://localhost:$PORT/   jobs banking-backend, banking-frontend, banking-infra"

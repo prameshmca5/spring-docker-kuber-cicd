@@ -17,8 +17,17 @@
     - group_vars/all.yml
   vars:
     ns: "{{ env }}"
-    service_images: "{{ services | map(attribute='name') | map('regex_replace', '^', 'springbootapps-') | list }}"
-    images: "{{ service_images + [auth.image, frontend.image] }}"
+    # Components: "infra" (env-infra chart) and one per image, named like the
+    # Maven module / build-images.sh argument. -e components=a,b deploys only
+    # those (default: all). Components not yet installed in the namespace are
+    # always added, so a first deploy builds a complete environment.
+    all_components: "{{ ['infra'] + (services | map(attribute='name') | list) + ['auth-service', 'react-frontend'] }}"
+    release_of: >-
+      {{ dict(services | map(attribute='name') | zip(services | map(attribute='name')))
+         | combine({'infra': 'env-infra', 'auth-service': auth.release, 'react-frontend': frontend.release}) }}
+    requested: >-
+      {{ all_components if (components | default('all')) == 'all'
+         else (components.split(',') | map('trim') | reject('equalto', '') | list) }}
     vault_token: "{{ lookup('env', 'VAULT_TOKEN') | default('root', true) }}"
     manifest_accept: >-
       application/vnd.oci.image.index.v1+json,
@@ -31,10 +40,63 @@
       ansible.builtin.assert:
         that:
           - env is defined and env in allowed_envs
-          - tag is defined and (tag | string | length) > 0
-        fail_msg: "Usage: ansible-playbook ansible/deploy.yml -e env=sit|oat -e tag=<image tag>"
+          - requested | difference(all_components) | length == 0
+          - (requested | reject('equalto', 'infra') | list | length == 0) or (tag is defined and (tag | string | length) > 0)
+        fail_msg: >-
+          Usage: ansible-playbook deploy.yml -e env=sit|oat -e tag=<image tag> [-e components=a,b]
+          (components: {{ all_components | join(', ') }})
         quiet: true
       tags: [always]
+
+    # ── 0. What to deploy, and which image tag for each component ──
+    - name: Releases already in {{ ns }}
+      ansible.builtin.command:
+        argv: [helm, list, -n, "{{ ns }}", -q, --max, "0"]
+      register: installed
+      changed_when: false
+      check_mode: false   # read-only; needed for --check previews
+
+    # Missing components (fresh environment) are filled in with what SIT runs
+    # when deploying OAT (promote, never something unapproved), else "latest".
+    - name: Release record of sit (source for missing components in oat)
+      kubernetes.core.k8s_info:
+        kind: ConfigMap
+        name: release-record
+        namespace: sit
+      register: sit_record
+      when: env != 'sit'
+
+    - name: Components to deploy and their tags
+      ansible.builtin.set_fact:
+        deploy_set: "{{ all_components | select('in', requested + missing) | list }}"
+        comp_tag: >-
+          {%- set t = {} -%}
+          {%- for c in all_components -%}
+          {%-   set _ = t.update({c: (tag | default('latest')) if c in requested else sit_tags.get(c, 'latest')}) -%}
+          {%- endfor -%}
+          {{ t }}
+      vars:
+        missing: >-
+          {{ all_components | zip(all_components | map('extract', release_of))
+             | rejectattr('1', 'in', installed.stdout_lines) | map(attribute='0') | list }}
+        sit_tags: >-
+          {%- set t = {} -%}
+          {%- if env != 'sit' and (sit_record.resources | default([]) | length) > 0 -%}
+          {%-   for k, v in sit_record.resources[0].data.items() -%}
+          {%-     set _ = t.update({k: v.split(' ')[0]}) -%}
+          {%-   endfor -%}
+          {%- endif -%}
+          {{ t }}
+
+    - name: Deploy plan
+      ansible.builtin.debug:
+        msg: "{{ deploy_set | zip(deploy_set | map('extract', comp_tag)) | map('join', ' @ ') | list }}"
+
+    - name: Image components
+      ansible.builtin.set_fact:
+        images: "{{ deploy_set | reject('equalto', 'infra') | map('regex_replace', '^', 'springbootapps-') | list }}"
+        image_tag: "{{ dict(deploy_set | reject('equalto', 'infra') | map('regex_replace', '^', 'springbootapps-')
+                       | zip(deploy_set | reject('equalto', 'infra') | map('extract', comp_tag))) }}"
 
     # Without the helm-diff plugin, kubernetes.core.helm only upgrades when the
     # chart version or the passed values change, so a template-only edit (e.g.
@@ -50,9 +112,9 @@
       loop: [env-infra, banking-service, springbootapp-auth, springbootapp-frontend]
 
     # ── 1. Resolve digests and verify signatures (no cluster changes yet) ──
-    - name: Resolve digest of each image at tag {{ tag }}
+    - name: Resolve digest of each image at its tag
       ansible.builtin.uri:
-        url: "http://{{ mac_registry }}/v2/{{ item }}/manifests/{{ tag }}"
+        url: "http://{{ mac_registry }}/v2/{{ item }}/manifests/{{ image_tag[item] }}"
         method: HEAD
         headers:
           Accept: "{{ manifest_accept | replace('\n', '') }}"
@@ -62,7 +124,7 @@
 
     - name: Record digests
       ansible.builtin.set_fact:
-        digests: "{{ dict(manifests.results | map(attribute='item') | zip(manifests.results | map(attribute='docker_content_digest'))) }}"
+        digests: "{{ dict(manifests.results | map(attribute='item') | zip(manifests.results | map(attribute='docker_content_digest', default=''))) }}"
 
     - name: Verify cosign signature of each digest
       ansible.builtin.command:
@@ -144,6 +206,7 @@
           chartFingerprint: "{{ chart_fp['env-infra'] }}"
         wait: true
         timeout: "{{ wait_timeout }}s"
+      when: "'infra' in deploy_set"
 
     # ── 4. Services (all pinned to the verified digests) ──
     # The per-service values file is merged into `values` instead of being
@@ -157,10 +220,11 @@
         release_namespace: "{{ ns }}"
         values: >-
           {{ lookup('ansible.builtin.file', charts ~ '/banking-service/values-discovery-server.yaml') | from_yaml
-             | combine({'image': {'tag': tag, 'digest': digests['springbootapps-discovery-server']},
+             | combine({'image': {'tag': comp_tag['discovery-server'], 'digest': digests['springbootapps-discovery-server']},
                         'chartFingerprint': chart_fp['banking-service']}, recursive=True) }}
         wait: true
         timeout: "{{ wait_timeout }}s"
+      when: "'discovery-server' in deploy_set"
 
     # One at a time, each waiting until Ready. Starting all JVMs together on
     # the laptop's 6 CPUs starved everything (including the other environment):
@@ -173,12 +237,12 @@
         release_namespace: "{{ ns }}"
         values: >-
           {{ lookup('ansible.builtin.file', charts ~ '/banking-service/values-' ~ item.name ~ '.yaml') | from_yaml
-             | combine({'image': {'tag': tag, 'digest': digests['springbootapps-' ~ item.name]},
+             | combine({'image': {'tag': comp_tag[item.name], 'digest': digests['springbootapps-' ~ item.name]},
                         'appConfig': ({} if item.db == 'none' else {'DB_HOST': item.db, 'DB_NAME': item.db_name}),
                         'chartFingerprint': chart_fp['banking-service']}, recursive=True) }}
         wait: true
         timeout: "{{ wait_timeout }}s"
-      loop: "{{ services | rejectattr('name', 'equalto', 'discovery-server') | list }}"
+      loop: "{{ services | rejectattr('name', 'equalto', 'discovery-server') | selectattr('name', 'in', deploy_set) | list }}"
       loop_control: {label: "{{ item.name }}"}
 
     - name: auth-service
@@ -187,7 +251,7 @@
         chart_ref: "{{ charts }}/{{ auth.chart }}"
         release_namespace: "{{ ns }}"
         values:
-          image: {tag: "{{ tag }}", digest: "{{ digests[auth.image] }}"}
+          image: {tag: "{{ comp_tag['auth-service'] }}", digest: "{{ digests[auth.image] }}"}
           chartFingerprint: "{{ chart_fp['springbootapp-auth'] }}"
           eurekaFromGlobalConfig: true
           appConfig:
@@ -197,6 +261,7 @@
             SERVER_PORT: "8089"
         wait: true
         timeout: "{{ wait_timeout }}s"
+      when: "'auth-service' in deploy_set"
 
     - name: frontend
       kubernetes.core.helm:
@@ -204,7 +269,7 @@
         chart_ref: "{{ charts }}/{{ frontend.chart }}"
         release_namespace: "{{ ns }}"
         values:
-          image: {tag: "{{ tag }}", digest: "{{ digests[frontend.image] }}"}
+          image: {tag: "{{ comp_tag['react-frontend'] }}", digest: "{{ digests[frontend.image] }}"}
           chartFingerprint: "{{ chart_fp['springbootapp-frontend'] }}"
           ingress:
             enabled: true
@@ -212,6 +277,22 @@
             hosts: [{host: "{{ web_host }}", paths: [{path: /, pathType: Prefix}]}]
         wait: true
         timeout: "{{ wait_timeout }}s"
+      when: "'react-frontend' in deploy_set"
+
+    # What runs where: one entry per component, "<tag> <digest>". Merged, so
+    # components not deployed this time keep their entry. Also the source for
+    # filling a fresh OAT with exactly what SIT runs.
+    - name: Release record (ConfigMap release-record)
+      kubernetes.core.k8s:
+        definition:
+          apiVersion: v1
+          kind: ConfigMap
+          metadata: {name: release-record, namespace: "{{ ns }}"}
+          data: >-
+            {{ dict(deploy_set | reject('equalto', 'infra')
+                    | zip(deploy_set | reject('equalto', 'infra') | map('extract', comp_tag)
+                          | zip(images | map('extract', digests)) | map('join', ' '))) }}
+      when: images | length > 0
 
     # ── 5. Final check: every Deployment in the namespace rolled out ──
     - name: List Deployments in {{ ns }}
@@ -293,4 +374,4 @@
 
     - name: Done
       ansible.builtin.debug:
-        msg: "{{ ns }} is running tag {{ tag }} ({{ images | length }} signed images, pinned by digest)."
+        msg: "{{ ns }}: deployed {{ deploy_set | join(', ') }} ({{ images | length }} signed images, pinned by digest)."

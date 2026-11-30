@@ -45,7 +45,7 @@ The runner must live on the Mac: GitHub's cloud runners cannot reach a cluster o
 | What | Where |
 |---|---|
 | Website | http://sit.banking.localhost, http://oat.banking.localhost (register, then log in) |
-| Pipeline (stages 1–10), approvals, test results | http://localhost:9090/job/banking-cicd/ (Jenkins; log in with your Jenkins user) |
+| Pipelines, approvals, test results | http://localhost:9090 → `banking-backend`, `banking-frontend`, `banking-infra` (log in with your Jenkins user) |
 | SonarQube / Vault | http://localhost:9000 / http://localhost:8200/ui (token `root`) |
 | Cluster | `k9s -n sit`, `minikube dashboard`, `kubectl get pods -n sit` |
 
@@ -89,7 +89,7 @@ The registry is a **`registry:2` Deployment inside minikube** (`k8s/registry.yam
 
 - Inside the cluster, images are `localhost:5000/<image>:<sha>`.
 - From the Mac (cosign, helm push, curl), use `localhost:5001`. The `registry-forward` socat container on the `minikube` Docker network forwards it to the node's port 5000. It restarts with Docker. `kubectl port-forward` hung, and minikube's own published port changes on every restart.
-- **Cleanup** (`scripts/cleanup-images.sh`, pipeline stage 7): keeps the newest 2 distinct images of each service (current + one backup; rebuilds of unchanged code are the identical image and count once), `latest`, and anything `sit`/`oat` runs. Older builds and their cosign signatures are deleted, then `registry garbage-collect` frees the layers (never with `--delete-untagged`: cosign v3 keeps each signature as an untagged manifest under the `sha256-<digest>` tag, and registry 2.8 would delete it). Unused local copies in minikube's Docker are removed too. `DRY_RUN=1` previews.
+- **Cleanup** (`scripts/cleanup-images.sh`, pipeline stage 8): keeps the newest 2 distinct images of each service (current + one backup; rebuilds of unchanged code are the identical image and count once), `latest`, and anything `sit`/`oat` runs. Older builds and their cosign signatures are deleted, then `registry garbage-collect` frees the layers (never with `--delete-untagged`: cosign v3 keeps each signature as an untagged manifest under the `sha256-<digest>` tag, and registry 2.8 would delete it). Unused local copies in minikube's Docker are removed too. `DRY_RUN=1` previews.
 - Fix the problems listed above: images get the registry prefix and SHA tags, `pullPolicy: IfNotPresent`, and auth-service gets added.
 
 **Done when:** one service is built, pushed, and pulled by a pod in `sit` from `localhost:5000`.
@@ -238,21 +238,40 @@ Start with steps 2, 6 and 8 only, then add the scanners one at a time. Set each 
 >
 > **Update (2026-12-01): the pipeline moved to a local Jenkins**, to see and monitor every step as its own stage. The GitHub workflow
 > is switched off (`gh workflow disable "CI/CD"`), and the file is kept as the GitHub version of the same flow.
-> - **Jenkins:** http://localhost:9090, job `banking-cicd`. It's the Jenkins LTS from Homebrew, run as the launchd agent `local.jenkins` with the
->   existing `~/.jenkins` (same users and old jobs). `./scripts/jenkins.sh` sets it up or repairs it: it backs up the config once to
->   `~/.jenkins-config-backup.tgz`, updates the plugins (`jenkins/plugins.txt` plus everything already installed), creates the job from
->   `jenkins/banking-cicd.xml`, and starts build #1 so polling has a baseline.
-> - **Pipeline** (`Jenkinsfile`): 1 Checkout → 2 Maven build + tests → 3 Build + push images → 4 Sign images → 5 Deploy SIT →
->   6 Smoke test SIT → 7 Clean up old images → 8 Approve OAT → 9 Deploy OAT → 10 Smoke test OAT. Deploy and smoke test are separate runs of the same playbook
->   (`--skip-tags smoke` / `--tags smoke`).
-> - **Trigger:** Jenkins polls the GitHub branch every 2 minutes, because GitHub can't reach this Mac for webhooks. "Build Now" runs it by hand.
-> - **Approve OAT:** open the build → stage 7 → **Deploy to OAT** (or Abort). It waits up to 7 days.
-> - **Where to look:** the job page's **Stage View** (one column per stage, one row per build, with times); a build's **Pipeline Overview**
->   (stage graph, with each step's log); **Test Result** (Maven tests and their trend); **Artifacts** → `images.txt` (the signed digests).
-> - **Concurrency:** `lock('deploy-sit'|'deploy-oat')` keeps one deploy per environment at a time. Milestones make the newest build win:
->   an older build still waiting for its turn, or for approval, is aborted once a newer one passes the same point. A deploy that has started is never interrupted.
-> - **OAT later / roll back:** on an aborted or older build, **Restart from Stage** → `8 Approve OAT` (or `5 Deploy SIT`) reuses that build's commit and
->   signed images without rebuilding. Note that restarting from stage 9 would skip the approval. Only the newest 2 distinct images are kept. Or run the playbook with the tag from the build name (`#N <tag>`).
+> - **Jenkins:** http://localhost:9090. It's the Jenkins LTS from Homebrew, run as the launchd agent `local.jenkins` with the existing
+>   `~/.jenkins` (same users and old jobs). `./scripts/jenkins.sh` sets it up or repairs it: it backs up the config once to
+>   `~/.jenkins-config-backup.tgz`, updates the plugins (`jenkins/plugins.txt` plus everything already installed), creates the jobs from
+>   `jenkins/job.xml.tmpl`, uses 4 executors, and starts each new job's first build so polling has a baseline.
+> - **One job per group, deploying only what changed** (update 2026-12-01). The jobs share the `Jenkinsfile`; the job name picks the group,
+>   and each job only starts for pushes that touch its folders:
+>
+>   | Job | Starts for changes in | Components |
+>   |---|---|---|
+>   | `banking-backend` | the 10 service folders, `helm-charts/banking-service`, `helm-charts/springbootapp-auth`, `pom.xml`, `mvnw`, `.mvn/` | each service on its own |
+>   | `banking-frontend` | `react-frontend/`, `helm-charts/springbootapp-frontend/` | `react-frontend` |
+>   | `banking-infra` | `helm-charts/env-infra/` | `infra` (MySQL, Postgres, Kafka, shared config) |
+>
+>   Stage 2 diffs the commit against the job's last successful build and maps files to components: a service folder means that service;
+>   `pom.xml`/`mvnw`/`.mvn` mean every backend service; `helm-charts/banking-service` means every service except auth. A job's first build
+>   deploys all of its components. **Build with Parameters → `COMPONENTS`**: `all`, or a list like `api-gateway,payment-service`.
+>   Pipeline, Ansible or docs-only changes start no job: run one by hand to apply them. The old all-in-one job `banking-cicd` is disabled.
+> - **Pipeline:** 1 Checkout → 2 Detect changes → 3 Maven build + tests (`-pl <changed modules> -am`) → 4 Build + push images (only those)
+>   → 5 Sign → 6 Deploy SIT → 7 Smoke test SIT → 8 Clean up old images → 9 Approve OAT → 10 Deploy OAT → 11 Smoke test OAT.
+>   Stages with nothing to do show as skipped. Deploys run `ansible/deploy.yml -e components=...`: only those Helm releases change, and the
+>   rest keep their image. A component missing from the environment (e.g. an empty OAT) is added too, with the version SIT runs. The smoke
+>   test always checks the whole environment.
+> - **What runs where:** the ConfigMap `release-record` in each namespace, one entry per component, `<tag> <digest>`:
+>   `kubectl get cm release-record -n sit -o yaml`. The build name shows the commit, the description the components.
+> - **Trigger:** Jenkins polls GitHub every 2 minutes, because GitHub can't reach this Mac for webhooks.
+> - **Approve OAT:** open the build → stage 9 → **Deploy to OAT** (or Abort). It waits up to 7 days.
+> - **Where to look:** each job's **Stage View** (one column per stage, one row per build, with times); a build's **Pipeline Overview**
+>   (stage graph, with each step's log); **Test Result**; **Artifacts** → `images.txt` (the signed digests).
+> - **Concurrency:** the `deploy-sit`, `deploy-oat` and `registry` locks are shared by all jobs, so one deploy per environment at a time.
+>   Within a job, milestones make the newest build win: an older build still waiting for its turn, or for approval, is aborted once a newer
+>   one passes the same point. A deploy that has started is never interrupted.
+> - **OAT later / roll back:** on an aborted or older build, **Restart from Stage** → `9 Approve OAT` (or `6 Deploy SIT`) reuses that build's
+>   commit, components and signed images without rebuilding (the plan is kept with `preserveStashes`). Restarting from stage 10 would skip
+>   the approval. Only the newest 2 distinct images of each service are kept. Or run the playbook with the build's tag and components.
 
 ### Phase 8 (optional): Extras
 
