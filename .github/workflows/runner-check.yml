@@ -1,0 +1,39 @@
+# Smoke test for the self-hosted runner on the Mac: can a job reach the
+# cluster, the registry, Vault and SonarQube? Runs when this file changes
+# on push, or by hand from the Actions tab.
+name: Runner check
+
+on:
+  push:
+    branches: [local-e2e-pipeline, master]
+    paths: [.github/workflows/runner-check.yml]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: [self-hosted, minikube]
+    timeout-minutes: 5
+    steps:
+      - name: Tools
+        run: |
+          for t in docker kubectl helm ansible trivy gitleaks cosign checkov java mvn jq; do
+            printf '%-9s %s\n' "$t" "$(command -v $t || echo MISSING)"
+          done
+
+      - name: Cluster
+        run: |
+          kubectl config current-context
+          kubectl get ns sit oat registry
+          kubectl get deploy -n sit
+
+      - name: Registry (localhost:5001)
+        run: curl -sf http://localhost:5001/v2/_catalog
+
+      - name: Vault (localhost:8200)
+        run: curl -sf http://localhost:8200/v1/sys/health | jq -c '{initialized, sealed, version}'
+
+      - name: SonarQube (localhost:9000)
+        run: curl -sf http://localhost:9000/api/system/status | jq -c '{status, version}'

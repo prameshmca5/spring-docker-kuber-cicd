@@ -35,8 +35,8 @@ The runner must live on the Mac: GitHub's cloud runners cannot reach a cluster o
 2. `auth-service` is in `pom.xml` and has its own chart (`helm-charts/springbootapp-auth`), but no script built its image or installed the chart. *(Fixed: it's now built and loaded, and `install-backend.sh` installs it as release `springbootapp-auth`, which is the service name the gateway routes to.)*
 3. `deploy-all.sh` calls `$HELM`, which is never defined. *(Fixed.)*
 4. Environment values exist only for `dev` (all services) and `sit`/`prod` (account-service only). There is no `oat` folder.
-5. `Jenkinsfile` has an empty `tools {}` block, which is invalid. Delete it once Actions replaces Jenkins.
-6. `.github/workflows/main.yml` triggers on `main`, but the default branch is `master`. `docker-image.yml` builds a throwaway tag. Replace both.
+5. `Jenkinsfile` has an empty `tools {}` block, which is invalid. Delete it once Actions replaces Jenkins. *(Fixed: the Jenkins setup has been removed.)*
+6. `.github/workflows/main.yml` triggers on `main`, but the default branch is `master`. `docker-image.yml` builds a throwaway tag. Replace both. *(Fixed: both removed.)*
 7. Built jars are committed (`transaction-service-0.0.1-SNAPSHOT.jar` is 98 MB, plus `micro.jar`). Remove them and add `*.jar` to `.gitignore`, otherwise every gitleaks/trivy run scans them. *(Fixed.)*
 8. Scripts hardcode `/opt/homebrew/bin/...`. That's fine on this Mac, but use `command -v` instead.
 
@@ -73,7 +73,7 @@ The registry is a **`registry:2` Deployment inside minikube** (`k8s/registry.yam
 > To get this working in `sit`, the `global-infrastructure-config` ConfigMap was copied into `sit` by hand
 > (`sed 's/namespace: backend/namespace: sit/' helm-charts/global-config.yaml | kubectl apply -f -`).
 > Its URLs still point at the `backend`/`db` namespaces. Per-environment config belongs to Phase 6.
-> `load-images.sh` is no longer needed now that images are pushed to the registry. Remove it with the Jenkinsfile in Phase 4.
+> `load-images.sh` is no longer needed now that images are pushed to the registry. *(It has been removed.)*
 
 ### Phase 3: Supporting services (Docker, outside the cluster)
 
@@ -100,6 +100,13 @@ The registry is a **`registry:2` Deployment inside minikube** (`k8s/registry.yam
 - **Security:** the repo is public. A self-hosted runner on a public repo can run code from fork PRs on your Mac. Set "Require approval for all outside collaborators" and run the deploy workflow only on `push` / `workflow_dispatch`, never on `pull_request` from forks.
 
 **Done when:** a hello-world workflow on `runs-on: [self-hosted, minikube]` prints `kubectl get ns`.
+
+> **Status (2026-11-30): done.** Runner `mac-minikube` (v2.338.2, labels `self-hosted, macOS, ARM64, minikube`) is installed in
+> `~/actions-runner/spring-docker-kuber-cicd` and runs as a launchd service (`./svc.sh status|stop|start`).
+> The fork requires approval for workflow runs from all outside contributors, and the default workflow token is read-only.
+> `.github/workflows/runner-check.yml` checks the tools, cluster, registry, Vault and SonarQube from a job.
+> Removed: `Jenkinsfile`, `Dockerfile.jenkins`, `docker-compose-jenkins.yml`, `jenkins-setup.md`, `load-images.sh`, and the old workflows.
+> `.gitlab-ci.yml` is still in the repo, and nothing uses it.
 
 ### Phase 5: CI workflow (`.github/workflows/ci.yml`)
 
