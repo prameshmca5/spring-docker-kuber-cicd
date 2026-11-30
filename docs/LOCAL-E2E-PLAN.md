@@ -250,7 +250,8 @@ Start with steps 2, 6 and 8 only, then add the scanners one at a time. Set each 
 >   (stage graph, with each step's log); **Test Result** (Maven tests and their trend); **Artifacts** → `images.txt` (the signed digests).
 > - **Concurrency:** `lock('deploy-sit'|'deploy-oat')` keeps one deploy per environment at a time. Milestones make the newest build win:
 >   an older build still waiting for its turn, or for approval, is aborted once a newer one passes the same point. A deploy that has started is never interrupted.
-> - **Roll back:** **Replay** an older build, or run the playbook with its tag (shown in the build name, `#N <tag>`).
+> - **OAT later / roll back:** on an aborted or older build, **Restart from Stage** → `7 Approve OAT` (or `5 Deploy SIT`) reuses that build's commit and
+>   signed images without rebuilding. Note that restarting from stage 8 would skip the approval. Or run the playbook with the tag from the build name (`#N <tag>`).
 
 ### Phase 8 (optional): Extras
 

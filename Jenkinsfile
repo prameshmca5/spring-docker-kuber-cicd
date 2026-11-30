@@ -17,10 +17,21 @@
 // the same point. A deploy that has started is never interrupted.
 //
 // Triggered by polling GitHub every 2 minutes (GitHub can't reach this Mac
-// for webhooks), or with "Build Now". Redeploy or roll back: "Replay" or
-// "Rebuild" an older build, or run the playbook with that build's tag.
+// for webhooks), or with "Build Now".
+// OAT later: if stage 7 was aborted, open that build → "Restart from Stage"
+// → 7 Approve OAT, to get the prompt again without rebuilding (its images
+// are still in the registry). Roll back: restart an older build from
+// "5 Deploy SIT" or "7 Approve OAT", or run the playbook with its tag.
 
 def deploy(String envName, String tagArgs) {
+  // "Restart from Stage" (e.g. from 7 Approve OAT on an aborted build) skips
+  // stage 1, so IMAGE_TAG isn't set. The restarted build keeps the original
+  // commit, so check it out again and take the tag from it.
+  if (!env.IMAGE_TAG) {
+    checkout scm
+    env.IMAGE_TAG = sh(returnStdout: true, script: 'git rev-parse --short=12 HEAD').trim()
+    echo "Restarted build: using tag ${env.IMAGE_TAG} from its commit"
+  }
   dir('ansible') {
     sh "ansible-playbook deploy.yml -e env=${envName} -e tag=${env.IMAGE_TAG} ${tagArgs}"
   }
