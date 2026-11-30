@@ -126,6 +126,15 @@ Start with steps 2, 6 and 8 only, then add the scanners one at a time. Set each 
 
 **Done when:** a push produces signed, SHA-tagged images in the registry and a green run.
 
+> **Status (2026-11-30): build → push → sign in place** (`.github/workflows/ci.yml`). The scanners are not added yet.
+> - Maven builds every jar once on the runner (Java 17 via `java_home -v 17`, because the Mac's default is 25). Then `PREBUILT=1 ./build-images.sh`
+>   packages each jar with the module's own Dockerfile. That takes seconds per image, compared with 10+ minutes when Maven runs inside Docker.
+> - `build-images.sh` writes `image@digest` lines (`IMAGES_FILE`). `scripts/sign-images.sh` signs and then verifies each one, and the list is uploaded
+>   as the `images-<sha>` artifact for CD.
+> - Signing key: read from Vault when the repo secret `VAULT_TOKEN` is set, otherwise from `~/.config/banking-e2e` on the runner.
+> - employee-service's `contextLoads` test needed a live Postgres. It now uses H2 (test scope, `src/test/resources/application.yml`).
+> - Added `react-frontend/.dockerignore`, so the Mac's `node_modules` no longer gets copied into the image.
+
 ### Phase 6: Ansible deploy
 
 - `ansible/deploy.yml`, called with `-e env=sit|oat -e tag=<sha>`:

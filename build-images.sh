@@ -6,8 +6,12 @@
 #   ./build-images.sh api-gateway auth-service react-frontend
 #
 # Env overrides:
-#   IMAGE_TAG  tag to use (default: short git SHA, "-dirty" if uncommitted changes)
-#   REGISTRY   registry prefix (default: localhost:5000)
+#   IMAGE_TAG    tag to use (default: short git SHA, "-dirty" if uncommitted changes)
+#   REGISTRY     registry prefix (default: localhost:5000)
+#   PREBUILT=1   package the jar already in <module>/target with the module's own
+#                Dockerfile (run ./mvnw package first). Much faster: CI uses this.
+#                Default: compile inside Docker with the root multi-stage Dockerfile.
+#   IMAGES_FILE  write one "image@sha256:digest" line per pushed image (for signing)
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -48,8 +52,9 @@ wanted() {
   return 1
 }
 
-echo "Registry: $REGISTRY   Tag: $IMAGE_TAG"
+echo "Registry: $REGISTRY   Tag: $IMAGE_TAG   Prebuilt jars: ${PREBUILT:-0}"
 BUILT=()
+[ -n "${IMAGES_FILE:-}" ] && : > "$IMAGES_FILE"
 
 for ENTRY in "${SERVICES[@]}"; do
   MODULE="${ENTRY%%:*}"
@@ -60,6 +65,13 @@ for ENTRY in "${SERVICES[@]}"; do
   echo "=> Building $IMAGE:$IMAGE_TAG  (module: $MODULE)"
   if [ "$MODULE" = "react-frontend" ]; then
     docker build -t "$IMAGE:$IMAGE_TAG" "$SCRIPT_DIR/react-frontend"
+  elif [ "${PREBUILT:-0}" = "1" ]; then
+    JARS=$(ls "$SCRIPT_DIR/$MODULE"/target/*.jar 2>/dev/null | wc -l | tr -d ' ')
+    if [ "$JARS" != "1" ]; then
+      echo "ERROR: expected exactly 1 jar in $MODULE/target, found $JARS. Run ./mvnw package first." >&2
+      exit 1
+    fi
+    docker build -t "$IMAGE:$IMAGE_TAG" "$SCRIPT_DIR/$MODULE"
   else
     docker build --build-arg MODULE_NAME="$MODULE" -t "$IMAGE:$IMAGE_TAG" "$SCRIPT_DIR"
   fi
@@ -69,6 +81,10 @@ for ENTRY in "${SERVICES[@]}"; do
   docker push -q "$IMAGE:$IMAGE_TAG"
   docker push -q "$IMAGE:latest"
   BUILT+=("$IMAGE:$IMAGE_TAG")
+  if [ -n "${IMAGES_FILE:-}" ]; then
+    docker inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' "$IMAGE:$IMAGE_TAG" \
+      | grep -m1 "^$IMAGE@sha256:" >> "$IMAGES_FILE"
+  fi
 done
 
 if [ "${#BUILT[@]}" -eq 0 ]; then

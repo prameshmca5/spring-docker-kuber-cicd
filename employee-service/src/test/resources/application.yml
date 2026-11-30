@@ -1,0 +1,18 @@
+# Test-only config: replaces src/main/resources/application.yml on the test
+# classpath so tests need no Postgres server and no Eureka.
+spring:
+  application:
+    name: employee-service
+  datasource:
+    url: jdbc:h2:mem:employee_db;MODE=PostgreSQL;DATABASE_TO_LOWER=TRUE;DB_CLOSE_DELAY=-1
+    username: sa
+    password: ""
+    driver-class-name: org.h2.Driver
+  jpa:
+    hibernate:
+      ddl-auto: create-drop
+    open-in-view: false
+
+eureka:
+  client:
+    enabled: false

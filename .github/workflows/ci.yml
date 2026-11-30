@@ -1,0 +1,71 @@
+# CI on the self-hosted Mac runner: build → push → sign.
+# Scanners (gitleaks, Sonar, trivy, checkov) are added in later steps of
+# docs/LOCAL-E2E-PLAN.md, first as soft-fail, then as gates.
+#
+# Output: signed images localhost:5000/<image>:<12-char SHA> and an
+# "images" artifact listing each image@digest, used by the CD workflow.
+name: CI
+
+on:
+  push:
+    branches: [local-e2e-pipeline, master]
+    paths-ignore:
+      - "docs/**"
+      - "**/*.md"
+      - ".github/workflows/runner-check.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-push-sign:
+    runs-on: [self-hosted, minikube]
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Use Java 17
+        run: |
+          echo "JAVA_HOME=$(/usr/libexec/java_home -v 17)" >> "$GITHUB_ENV"
+          echo "IMAGE_TAG=$(git rev-parse --short=12 HEAD)" >> "$GITHUB_ENV"
+
+      - name: Maven build and tests
+        run: ./mvnw -B -ntp verify
+
+      - name: Build and push images
+        env:
+          PREBUILT: "1"
+          IMAGES_FILE: ${{ runner.temp }}/images.txt
+        run: |
+          ./build-images.sh
+          cat "$IMAGES_FILE"
+
+      # With the repo secret VAULT_TOKEN set, the cosign key is read from
+      # Vault (secret/ci/cosign). Without it, sign-images.sh falls back to
+      # ~/.config/banking-e2e on the runner.
+      - name: Sign images
+        env:
+          VAULT_TOKEN: ${{ secrets.VAULT_TOKEN }}
+        run: ./scripts/sign-images.sh "${{ runner.temp }}/images.txt"
+
+      - name: Upload image list
+        uses: actions/upload-artifact@v4
+        with:
+          name: images-${{ env.IMAGE_TAG }}
+          path: ${{ runner.temp }}/images.txt
+          retention-days: 30
+
+      - name: Summary
+        if: always()
+        run: |
+          {
+            echo "### Images (tag \`${IMAGE_TAG:-n/a}\`)"
+            echo '```'
+            cat "${{ runner.temp }}/images.txt" 2>/dev/null || echo "none pushed"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
