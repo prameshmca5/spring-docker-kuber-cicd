@@ -1,0 +1,124 @@
+#!/bin/bash
+# Set up (or repair) the local Jenkins that runs the CI/CD pipeline (Jenkinsfile).
+#
+#   http://localhost:9090   job "banking-cicd"   (log in with your Jenkins user)
+#
+# - Jenkins LTS from Homebrew, run as a launchd agent (local.jenkins) on
+#   127.0.0.1:9090 with JENKINS_HOME=~/.jenkins, so existing users, jobs and
+#   build history are kept. Starts at login and restarts if it stops.
+# - Backs up the Jenkins config (not build history) once, before first use.
+# - Installs the plugins in jenkins/plugins.txt and updates every installed
+#   plugin to the latest version that fits this Jenkins (like "Update all" in
+#   the UI). Updating only the new ones isn't enough after a Jenkins upgrade:
+#   they need newer versions of plugins that are already there.
+# - Creates the banking-cicd job from jenkins/banking-cicd.xml if it is missing.
+#
+# Safe to re-run. Stop:  launchctl bootout gui/$(id -u)/local.jenkins
+set -euo pipefail
+
+REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+JENKINS_HOME="${JENKINS_HOME:-$HOME/.jenkins}"
+PORT=9090
+LABEL=local.jenkins
+PLIST="$HOME/Library/LaunchAgents/$LABEL.plist"
+BREW="$(brew --prefix)"
+WAR="$BREW/opt/jenkins-lts/libexec/jenkins.war"
+JAVA="$BREW/opt/openjdk@21/bin/java"
+PM_VERSION=2.16.0
+PM_JAR="$HOME/.cache/jenkins-plugin-manager/jenkins-plugin-manager-$PM_VERSION.jar"
+JOB_DIR="$JENKINS_HOME/jobs/banking-cicd"
+
+[ -f "$WAR" ] || { echo "=> Installing Jenkins LTS"; brew install jenkins-lts; }
+mkdir -p "$JENKINS_HOME/plugins" "$JENKINS_HOME/logs"
+
+echo "=> Stopping Jenkins (if running)"
+launchctl bootout "gui/$(id -u)/$LABEL" 2>/dev/null || true
+for _ in $(seq 1 30); do
+  curl -s -o /dev/null -m 2 "http://127.0.0.1:$PORT/login" || break; sleep 1
+done
+
+BACKUP="$HOME/.jenkins-config-backup.tgz"
+if [ ! -f "$BACKUP" ]; then
+  echo "=> Backing up Jenkins config (without build history) to $BACKUP"
+  tar -czf "$BACKUP" -C "$(dirname "$JENKINS_HOME")" \
+    --exclude '*/builds' --exclude '*/workspace' --exclude '*/caches' --exclude '*/war' \
+    "$(basename "$JENKINS_HOME")"
+fi
+
+echo "=> Plugins (jenkins/plugins.txt)"
+if [ ! -f "$PM_JAR" ]; then
+  mkdir -p "$(dirname "$PM_JAR")"
+  base="https://github.com/jenkinsci/plugin-installation-manager-tool/releases/download/$PM_VERSION"
+  curl -fsSL -o "$PM_JAR" "$base/jenkins-plugin-manager-$PM_VERSION.jar"
+  expected="$(curl -fsSL "$base/jenkins-plugin-manager-$PM_VERSION.jar.sha256" | awk '{print $1}')"
+  actual="$(shasum -a 256 "$PM_JAR" | awk '{print $1}')"
+  [ "$expected" = "$actual" ] || { rm -f "$PM_JAR"; echo "plugin manager checksum mismatch" >&2; exit 1; }
+fi
+wanted="$(sed 's/#.*//' "$REPO_DIR/jenkins/plugins.txt" | xargs)"
+installed="$(find "$JENKINS_HOME/plugins" -maxdepth 1 \( -name '*.jpi' -o -name '*.hpi' \) -exec basename {} \; \
+  | sed -E 's/\.(jpi|hpi)$//' | xargs)"
+# shellcheck disable=SC2086
+"$JAVA" -jar "$PM_JAR" --war "$WAR" --plugin-download-directory "$JENKINS_HOME/plugins" \
+  --plugins $wanted $installed 2>&1 | tail -20
+
+if [ ! -f "$JOB_DIR/config.xml" ]; then
+  echo "=> Creating job banking-cicd"
+  mkdir -p "$JOB_DIR"
+  cp "$REPO_DIR/jenkins/banking-cicd.xml" "$JOB_DIR/config.xml"
+fi
+
+# A Pipeline job never polls until it has one build to compare against, so
+# start build #1 at startup if the job has none. Runs as part of Jenkins'
+# own startup (init.groovy.d), so no login or API token is needed.
+mkdir -p "$JENKINS_HOME/init.groovy.d"
+cat > "$JENKINS_HOME/init.groovy.d/banking-cicd-first-build.groovy" <<'EOF'
+// Written by scripts/jenkins.sh: start build #1 of banking-cicd if it has none,
+// so SCM polling has a baseline. Does nothing once the job has a build.
+def job = jenkins.model.Jenkins.get().getItemByFullName('banking-cicd')
+if (job != null && job.getLastBuild() == null) {
+  job.scheduleBuild2(0)
+  println 'banking-cicd: no builds yet, scheduled build #1'
+}
+EOF
+
+echo "=> launchd agent $LABEL"
+cat > "$PLIST" <<EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>$LABEL</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>$JAVA</string>
+    <string>-Xmx2g</string>
+    <string>-Djava.awt.headless=true</string>
+    <string>-jar</string>
+    <string>$WAR</string>
+    <string>--httpListenAddress=127.0.0.1</string>
+    <string>--httpPort=$PORT</string>
+  </array>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>JENKINS_HOME</key><string>$JENKINS_HOME</string>
+    <key>PATH</key><string>$BREW/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
+    <key>LANG</key><string>en_US.UTF-8</string>
+  </dict>
+  <key>RunAtLoad</key><true/>
+  <key>KeepAlive</key><true/>
+  <key>StandardOutPath</key><string>$JENKINS_HOME/logs/launchd.log</string>
+  <key>StandardErrorPath</key><string>$JENKINS_HOME/logs/launchd.log</string>
+</dict>
+</plist>
+EOF
+: > "$JENKINS_HOME/logs/launchd.log"
+launchctl bootstrap "gui/$(id -u)" "$PLIST"
+
+echo "=> Waiting for Jenkins on http://localhost:$PORT"
+for _ in $(seq 1 120); do
+  code=$(curl -s -o /dev/null -m 3 -w '%{http_code}' "http://127.0.0.1:$PORT/login" || true)
+  [ "$code" = 200 ] && break; sleep 2
+done
+echo "   /login → HTTP $code"
+grep -E 'Jenkins is fully up|SEVERE' "$JENKINS_HOME/logs/launchd.log" | tail -5 || true
+echo "Ready.  http://localhost:$PORT/job/banking-cicd/   (log in with your Jenkins user)"

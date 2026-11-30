@@ -40,22 +40,45 @@ The runner must live on the Mac: GitHub's cloud runners cannot reach a cluster o
 7. Built jars are committed (`transaction-service-0.0.1-SNAPSHOT.jar` is 98 MB, plus `micro.jar`). Remove them and add `*.jar` to `.gitignore`, otherwise every gitleaks/trivy run scans them. *(Fixed.)*
 8. Scripts hardcode `/opt/homebrew/bin/...`. That's fine on this Mac, but use `command -v` instead.
 
+## Quick reference
+
+| What | Where |
+|---|---|
+| Website | http://sit.banking.localhost, http://oat.banking.localhost (register, then log in) |
+| Pipeline (stages 1–9), approvals, test results | http://localhost:9090/job/banking-cicd/ (Jenkins; log in with your Jenkins user) |
+| SonarQube / Vault | http://localhost:9000 / http://localhost:8200/ui (token `root`) |
+| Cluster | `k9s -n sit`, `minikube dashboard`, `kubectl get pods -n sit` |
+
+`*.localhost` names resolve to the Mac itself (no `/etc/hosts` entries). The `ingress-forward` container passes the Mac's port 80 to the
+minikube ingress controller, which picks the environment's frontend by host name. The frontend's nginx serves the React app and proxies
+`/api/` to that environment's api-gateway.
+
+**After a Mac or Docker Desktop restart:** minikube and the forwarders come back on their own (check with `minikube status`). Run
+`./scripts/support-services.sh`, because Vault dev mode loses its secrets and every deploy reads them. If a forwarder is missing, re-run
+`./scripts/registry.sh` / `./scripts/ingress.sh`.
+
+**Remove an environment:** `kubectl delete namespace oat`, then delete its `Released` PersistentVolumes and
+`minikube ssh -- sudo rm -rf /tmp/hostpath-provisioner/oat`. minikube's provisioner never deletes them, and it names the data folder after
+the namespace and claim, so the next deploy would otherwise reuse the old databases.
+
 ## Phases
 
 Get each phase working before starting the next. The "Done when" line is the check for each one.
 
 ### Phase 1: Toolchain and cluster sizing
 
-- Docker Desktop: **22 GB** RAM (`MemoryMiB` 22528). At 32 GB, which is all of the Mac's memory, the Mac stalled. At 16 GB, `sit` and `oat` don't fit together.
+- Docker Desktop: **16 GB** RAM (`MemoryMiB` 16384): minikube's 12 GB plus SonarQube, Vault and the forwarders. The Docker VM keeps
+  its whole allocation once used, so more is worse: at 32 GB the Mac stalled, and at 22 GB (with both environments booting, Chrome and
+  VS Code) macOS ran out of memory (load 280+, swap full, etcd timing out) and had to be restarted.
 - minikube: **12 GB / 6 CPUs, Docker runtime**. `--container-runtime=docker` is required, because newer minikube versions default to containerd,
   and `build-images.sh` builds inside the node's Docker daemon. The script now refuses to run on any other runtime.
   `minikube start --driver=docker --container-runtime=docker --kubernetes-version=v1.35.1 --cpus=6 --memory=12g --addons=ingress,metrics-server`
   (v1.35.1's Docker-runtime image bundle is already cached on this Mac. v1.37's took minutes per 20 MB to download.)
-- After creating the cluster, run `./scripts/registry.sh`. Don't enable the minikube `registry` add-on (see Phase 2).
+- After creating the cluster, run `./scripts/registry.sh` and `./scripts/ingress.sh`. Don't enable the minikube `registry` add-on (see Phase 2).
 - Optional: `brew install hashicorp/tap/vault`. The `kubernetes.core` collection and the Python `kubernetes` library are already installed.
 
 **Memory budget:** each environment runs one shared MySQL, one Postgres and one Kafka, instead of 7 dedicated DBs, plus the 10 services at
-256–512 Mi each with `-XX:MaxRAMPercentage=75`. That's about 5 GB per environment, so `sit` and `oat` run together in the 12 GB cluster.
+256–512 Mi each with `-XX:MaxRAMPercentage=60`. That's about 5 GB per environment, so `sit` and `oat` run together in the 12 GB cluster.
 
 **Done when:** `kubectl get pods -n kube-system` shows `registry-*` and `ingress-nginx-*` running.
 
@@ -148,6 +171,47 @@ Start with steps 2, 6 and 8 only, then add the scanners one at a time. Set each 
 
 **Done when:** `ansible-playbook ansible/deploy.yml -e env=sit -e tag=<sha>` deploys from the terminal with no pipeline.
 
+> **Status (2026-12-01): done.** Run it from `ansible/`: `ansible-playbook deploy.yml -e env=sit -e tag=<12-char sha from CI>`.
+>
+> **How it works**
+> - **Self-contained environments:** each namespace gets `helm-charts/env-infra`: one MySQL (account, transaction, notification, payment and common DBs), one Postgres
+>   (customer, employee and auth DBs), a single-node Kafka, and the `global-infrastructure-config` ConfigMap. Services reach each other by plain
+>   in-namespace names (`mysql`, `postgres`, `kafka:9092`, `discovery-server`, `api-gateway`), so `sit` and `oat` use identical config.
+>   The single source of truth for what gets deployed is `ansible/group_vars/all.yml`. The old `helm-charts/environments/sit|prod` files aren't used.
+> - **Signed and pinned:** every image's digest at the tag is resolved and `cosign verify`'d against `cosign.pub` *before* anything touches the cluster.
+>   Deployments then use `image@sha256:…`, not the tag (`image.digest` in the three charts).
+> - **Secrets from Vault:** each environment has random DB passwords (`scripts/support-services.sh`) and its own JWT secret. They become the Secrets
+>   `mysql-credentials`, `postgres-credentials`, `<service>-secrets` and `springbootapp-auth-secrets`, loaded through `secretRef`. No passwords are in values files.
+> - **Smoke test** (a Job in the namespace): each service's own `/actuator/health` must return `200`, which includes its database check. Then it
+>   registers a user, logs in through the gateway, and calls every route with the JWT. A `401` there means the gateway and auth-service disagree on the JWT secret.
+>   Last, it takes the browser's path: the ingress controller with the host `<env>.banking.localhost` must return the React page, and a
+>   login through it (frontend nginx → gateway → auth-service) must return a token.
+> - **Website:** the frontend chart's Ingress gets the host `<env>.banking.localhost` (`web_host` in `group_vars/all.yml`), so each
+>   environment has its own URL. `scripts/ingress.sh` makes it reachable from the Mac.
+>
+> **Verified (2026-12-01, `sit`, tag `95a3b3e290e5`):** an upgrade of all 12 releases, one at a time, passed the smoke test with every
+> service `UP`. A repeat run with nothing changed left every Helm revision as it was (`changed` only for the smoke-test Job, which is recreated
+> each run). A wrong cosign key stopped the deploy before anything was touched. The site loads at http://sit.banking.localhost, and
+> register/login through it return a JWT.
+> After a Mac restart the frontend may restart a few times: its nginx resolves `api-gateway` at startup and exits until cluster DNS is back.
+>
+> **Fixes made on the way**
+> - **JWT secret:** the gateway hard-coded its JWT secret, so it would reject tokens signed with a per-environment secret. It now reads `jwt.secret` (`JWT_SECRET`).
+> - **Wrong ports and addresses:** the gateway's employee route pointed at port 8080, but the service listens on 8086. The frontend's nginx proxied `/api` to a service that doesn't exist
+>   (`api-gateway-springbootapp-chart.backend…:8081`). It now uses `api-gateway:8080`.
+> - **Silent no-op upgrades:** without the `helm diff` plugin, `kubernetes.core.helm` only upgrades when the chart version or the passed `values` change. Template-only
+>   edits were silently skipped, and `values_files` made every re-run upgrade for nothing. Now each chart's file hash is passed as `chartFingerprint`, and
+>   the values files are merged into `values`.
+> - **CPU starvation on 6 CPUs:** starting 10 JVMs at once starved the node. Probe timeouts (exec probes default to 1 s) restarted MySQL and
+>   Postgres, failed DB readiness gave apps "connection refused", and liveness killed healthy services, even in the *other* environment. Fixes:
+>   - services deploy **one at a time**, each waiting until Ready
+>   - a **startup probe** gives up to ~6.5 min to boot
+>   - liveness waits ~2 min (6 × 20 s, 10 s timeout) before a restart
+>   - the DB probes are **TCP** checks
+>   - there's **no CPU limit** on services (0.5 CPU made boots take minutes)
+>   - heap is set by `-XX:MaxRAMPercentage=60`
+> - **Smoke test gaps:** account, customer and transaction have **no REST controllers on master**, so their gateway routes return `404`. Their direct `/actuator/health` checks (with the DB) prove they're up.
+
 ### Phase 7: CD stages and approvals (`.github/workflows/cd.yml`)
 
 - Create GitHub Environments `sit` (no reviewers) and `oat` (required reviewer: you). These are free on public repos.
@@ -156,6 +220,37 @@ Start with steps 2, 6 and 8 only, then add the scanners one at a time. Set each 
 - Trigger: `workflow_run` after CI succeeds, or `workflow_dispatch` with a tag input for redeploys and rollbacks.
 
 **Done when:** a commit flows CI → SIT automatically, stops for approval, and then reaches OAT.
+
+> **Status (2026-12-01): built as one multi-stage workflow instead of a separate `cd.yml`.** GitHub only runs `workflow_run`- and
+> `workflow_dispatch`-triggered workflows from the **default branch**. On the fork that's `master`, which doesn't have these workflows, so a separate
+> `cd.yml` would never trigger. `.github/workflows/ci.yml` ("CI/CD") is now the same shape as an Azure DevOps multi-stage pipeline:
+> `build-push-sign` → **Deploy to SIT** (automatic) → **Deploy to OAT** (waits for approval). Each deploy job runs
+> `ansible/deploy.yml` for its environment with the build's tag, and writes the play recap and smoke-test lines to the run summary.
+> - **Environments** (fork Settings → Environments): both `sit` and `oat` deploy only from `local-e2e-pipeline` or `master`. `oat` requires approval
+>   from `rameshamutha`, and self-approval is allowed because you're the only collaborator.
+> - **To approve:** Actions → the run → **Review deployments** → tick `oat` → Approve and deploy. The run can wait up to 30 days.
+> - **Environment URLs:** each deploy job sets its environment's website URL, so the run graph and the Deployments page link straight to it.
+> - **Concurrency:** only the build is cancelled by a newer push. A deploy is never stopped part-way. If a newer run is waiting to deploy the same
+>   environment, it replaces the older waiting one, so the newest commit wins.
+> - **Redeploy or roll back:** re-run the deploy job of an older green run, which uses that run's tag. Or, on the Mac:
+>   `cd ansible && ansible-playbook deploy.yml -e env=sit -e tag=<older tag>`. Either way, the signatures are verified again first.
+>
+> **Update (2026-12-01): the pipeline moved to a local Jenkins**, to see and monitor every step as its own stage. The GitHub workflow
+> is switched off (`gh workflow disable "CI/CD"`), and the file is kept as the GitHub version of the same flow.
+> - **Jenkins:** http://localhost:9090, job `banking-cicd`. It's the Jenkins LTS from Homebrew, run as the launchd agent `local.jenkins` with the
+>   existing `~/.jenkins` (same users and old jobs). `./scripts/jenkins.sh` sets it up or repairs it: it backs up the config once to
+>   `~/.jenkins-config-backup.tgz`, updates the plugins (`jenkins/plugins.txt` plus everything already installed), creates the job from
+>   `jenkins/banking-cicd.xml`, and starts build #1 so polling has a baseline.
+> - **Pipeline** (`Jenkinsfile`): 1 Checkout → 2 Maven build + tests → 3 Build + push images → 4 Sign images → 5 Deploy SIT →
+>   6 Smoke test SIT → 7 Approve OAT → 8 Deploy OAT → 9 Smoke test OAT. Deploy and smoke test are separate runs of the same playbook
+>   (`--skip-tags smoke` / `--tags smoke`).
+> - **Trigger:** Jenkins polls the GitHub branch every 2 minutes, because GitHub can't reach this Mac for webhooks. "Build Now" runs it by hand.
+> - **Approve OAT:** open the build → stage 7 → **Deploy to OAT** (or Abort). It waits up to 7 days.
+> - **Where to look:** the job page's **Stage View** (one column per stage, one row per build, with times); a build's **Pipeline Overview**
+>   (stage graph, with each step's log); **Test Result** (Maven tests and their trend); **Artifacts** → `images.txt` (the signed digests).
+> - **Concurrency:** `lock('deploy-sit'|'deploy-oat')` keeps one deploy per environment at a time. Milestones make the newest build win:
+>   an older build still waiting for its turn, or for approval, is aborted once a newer one passes the same point. A deploy that has started is never interrupted.
+> - **Roll back:** **Replay** an older build, or run the playbook with its tag (shown in the build name, `#N <tag>`).
 
 ### Phase 8 (optional): Extras
 
