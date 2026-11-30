@@ -59,15 +59,16 @@ use one shared MySQL/Postgres per namespace instead of 7 dedicated DBs, set `res
 
 ### Phase 2: Local registry
 
-I picked the **minikube registry addon** over a `registry:2` container on the host. With the addon, the cluster pulls from `localhost:5000` with no insecure-registry setup and no cluster rebuild. Port 5000 on macOS is also taken by the AirPlay Receiver.
+The registry is a **`registry:2` Deployment inside minikube** (`k8s/registry.yaml`, set up by `scripts/registry.sh`). It stores images on a PVC, so they survive restarts, and it binds the node's hostPort 5000, so the cluster pulls from `localhost:5000` with no insecure-registry setup. Port 5000 on macOS is taken by the AirPlay Receiver, which is why the Mac uses 5001.
+*(I first used the minikube `registry` add-on. It keeps images in the container filesystem, so every pushed image was lost when Docker Desktop restarted. `scripts/registry.sh` disables it.)*
 
 - Inside the cluster, images are `localhost:5000/<image>:<sha>`.
-- From the Mac (push, cosign, helm push): `kubectl port-forward -n kube-system svc/registry 5001:80`, then use `localhost:5001`.
+- From the Mac (cosign, helm push, curl), use `localhost:5001`. The `registry-forward` socat container on the `minikube` Docker network forwards it to the node's port 5000. It restarts with Docker. `kubectl port-forward` hung, and minikube's own published port changes on every restart.
 - Fix the problems listed above: images get the registry prefix and SHA tags, `pullPolicy: IfNotPresent`, and auth-service gets added.
 
 **Done when:** one service is built, pushed, and pulled by a pod in `sit` from `localhost:5000`.
 
-> **Status (2026-11-30): done.** The registry and ingress add-ons are enabled. `./build-images.sh discovery-server` pushed
+> **Status (2026-11-30): done.** Ingress is enabled and the persistent registry is running (images survive a registry restart). `./build-images.sh discovery-server` pushed
 > `localhost:5000/springbootapps-discovery-server:4a0497f15585`, and a pod in `sit` pulled it from the registry and is running.
 > To get this working in `sit`, the `global-infrastructure-config` ConfigMap was copied into `sit` by hand
 > (`sed 's/namespace: backend/namespace: sit/' helm-charts/global-config.yaml | kubectl apply -f -`).
@@ -82,6 +83,15 @@ I picked the **minikube registry addon** over a `registry:2` container on the ho
 - **Cosign keys:** `cosign generate-key-pair`. Store `cosign.key` + password in Vault (or as repo secrets). Commit `cosign.pub`.
 
 **Done when:** SonarQube opens at `localhost:9000` and `vault kv get secret/banking/sit/db` returns a value.
+
+> **Status (2026-11-30): done.** `./scripts/support-services.sh` starts SonarQube (`:9000`) and Vault dev (`:8200`, token `root`) on Docker Desktop.
+> It sets the Sonar admin password and creates a CI token, generates the cosign key pair, and seeds Vault with
+> `secret/banking/{sit,oat}/{db,auth}`, `secret/ci/cosign` and `secret/ci/sonar`. Secrets live in `~/.config/banking-e2e/` (0700).
+> Re-run the script after every Docker restart, because Vault dev mode keeps everything in memory.
+> Sonar login: user `admin`, password from `pbcopy < ~/.config/banking-e2e/sonar-admin-password`.
+> Docker Desktop memory is capped at 16 GB. At 32 GB (all of the Mac's memory), the Mac stalled.
+> Cosign was tested on `discovery-server:ac412dc6ac28`: signed with `--tlog-upload=false` (nothing goes to the public Rekor log)
+> and verified with `cosign verify --key cosign.pub --insecure-ignore-tlog=true --allow-insecure-registry localhost:5001/...@sha256:...`.
 
 ### Phase 4: Self-hosted runner
 
