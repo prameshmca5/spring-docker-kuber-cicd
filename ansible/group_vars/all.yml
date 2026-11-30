@@ -1,0 +1,54 @@
+# Single source of truth for what gets deployed to sit / oat.
+# Paths are relative to the repo root (playbook_dir/..).
+repo_root: "{{ playbook_dir }}/.."
+charts: "{{ repo_root }}/helm-charts"
+
+allowed_envs: [sit, oat]
+
+cluster_registry: localhost:5000   # image names pods pull (node hostPort)
+mac_registry: localhost:5001       # same registry, reachable from the Mac
+vault_addr: http://localhost:8200
+cosign_pub: "{{ repo_root }}/cosign.pub"
+
+wait_timeout: 900                  # seconds per rollout wait
+
+# Services deployed with helm-charts/banking-service + values-<name>.yaml.
+# db: mysql | postgres | none   (hosts are the env-infra Services "mysql" / "postgres")
+# jwt: true  → also gets JWT_SECRET (must match auth-service)
+services:
+  - {name: discovery-server,     db: none}
+  - {name: account-service,      db: mysql,    db_name: account_db}
+  - {name: customer-service,     db: postgres, db_name: customer_db}
+  - {name: transaction-service,  db: mysql,    db_name: transaction_db}
+  - {name: notification-service, db: mysql,    db_name: notification_db}
+  - {name: payment-service,      db: mysql,    db_name: payment_db}
+  - {name: common-service,       db: mysql,    db_name: common_db}
+  - {name: employee-service,     db: postgres, db_name: employee_db}
+  - {name: api-gateway,          db: none,     jwt: true}
+
+# Charts with their own templates. Release names matter:
+# api-gateway routes /api/v1/auth/** to springbootapp-auth-springbootapp-chart:8089.
+auth:
+  release: springbootapp-auth
+  chart: springbootapp-auth
+  image: springbootapps-auth-service
+  db_name: auth_db
+
+frontend:
+  release: springbootapp-frontend
+  chart: springbootapp-frontend
+  image: springbootapps-react-frontend
+
+# Smoke test (ansible/templates/smoke-test.sh.j2): logs in through the gateway,
+# then calls each service route with the token. Fails on 000/5xx and on
+# 401/403 (would mean gateway and auth-service disagree on the JWT secret).
+smoke_paths:
+  - /actuator/health
+  - /api/v1/auth/login
+  - /api/v1/accounts
+  - /api/v1/customers
+  - /api/v1/transactions
+  - /api/v1/notifications
+  - /api/v1/payments
+  - /api/v1/employees
+  - /api/common/

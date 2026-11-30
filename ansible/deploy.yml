@@ -1,0 +1,253 @@
+# Deploy every banking service to one environment from a CI image tag.
+#
+#   ansible-playbook ansible/deploy.yml -e env=sit -e tag=<12-char git sha>
+#
+# Order: verify signatures → secrets from Vault → env-infra (DBs, Kafka,
+# global config) → services → wait → smoke test. Nothing touches the
+# cluster until every image's cosign signature has been verified, and each
+# Deployment is pinned to the verified digest, not the (mutable) tag.
+#
+# Needs: minikube running, ./scripts/registry.sh, ./scripts/support-services.sh
+# (Vault seeded). VAULT_TOKEN env var, default "root" (Vault dev mode).
+- name: Deploy banking services
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars_files:
+    - group_vars/all.yml
+  vars:
+    ns: "{{ env }}"
+    service_images: "{{ services | map(attribute='name') | map('regex_replace', '^', 'springbootapps-') | list }}"
+    images: "{{ service_images + [auth.image, frontend.image] }}"
+    vault_token: "{{ lookup('env', 'VAULT_TOKEN') | default('root', true) }}"
+    manifest_accept: >-
+      application/vnd.oci.image.index.v1+json,
+      application/vnd.docker.distribution.manifest.list.v2+json,
+      application/vnd.docker.distribution.manifest.v2+json,
+      application/vnd.oci.image.manifest.v1+json
+
+  tasks:
+    - name: Check inputs
+      ansible.builtin.assert:
+        that:
+          - env is defined and env in allowed_envs
+          - tag is defined and (tag | string | length) > 0
+        fail_msg: "Usage: ansible-playbook ansible/deploy.yml -e env=sit|oat -e tag=<image tag>"
+        quiet: true
+
+    # ── 1. Resolve digests and verify signatures (no cluster changes yet) ──
+    - name: Resolve digest of each image at tag {{ tag }}
+      ansible.builtin.uri:
+        url: "http://{{ mac_registry }}/v2/{{ item }}/manifests/{{ tag }}"
+        method: HEAD
+        headers:
+          Accept: "{{ manifest_accept | replace('\n', '') }}"
+        status_code: 200
+      loop: "{{ images }}"
+      register: manifests
+
+    - name: Record digests
+      ansible.builtin.set_fact:
+        digests: "{{ dict(manifests.results | map(attribute='item') | zip(manifests.results | map(attribute='docker_content_digest'))) }}"
+
+    - name: Verify cosign signature of each digest
+      ansible.builtin.command:
+        argv: [cosign, verify, --key, "{{ cosign_pub }}", --insecure-ignore-tlog=true,
+               --allow-insecure-registry, "{{ mac_registry }}/{{ item }}@{{ digests[item] }}"]
+      loop: "{{ images }}"
+      changed_when: false
+
+    # ── 2. Secrets from Vault ──
+    - name: Read secret/banking/{{ env }}/db and /auth from Vault
+      ansible.builtin.uri:
+        url: "{{ vault_addr }}/v1/secret/data/banking/{{ env }}/{{ item }}"
+        headers:
+          X-Vault-Token: "{{ vault_token }}"
+        return_content: true
+      loop: [db, auth]
+      register: vault
+      no_log: true
+
+    - name: Keep Vault values
+      ansible.builtin.set_fact:
+        dbs: "{{ vault.results[0].json.data.data }}"
+        jwt_secret: "{{ vault.results[1].json.data.data.jwt_secret }}"
+      no_log: true
+
+    - name: Namespace {{ ns }}
+      kubernetes.core.k8s:
+        api_version: v1
+        kind: Namespace
+        name: "{{ ns }}"
+
+    - name: Database root credentials
+      kubernetes.core.k8s:
+        definition:
+          apiVersion: v1
+          kind: Secret
+          metadata: {name: "{{ item.name }}", namespace: "{{ ns }}"}
+          type: Opaque
+          stringData: {password: "{{ item.password }}"}
+      loop:
+        - {name: mysql-credentials, password: "{{ dbs.mysql_password }}"}
+        - {name: postgres-credentials, password: "{{ dbs.postgres_password }}"}
+      no_log: true
+
+    - name: Per-service secrets (<service>-secrets)
+      kubernetes.core.k8s:
+        definition:
+          apiVersion: v1
+          kind: Secret
+          metadata: {name: "{{ item.name }}-secrets", namespace: "{{ ns }}"}
+          type: Opaque
+          stringData: >-
+            {{ ({'DB_USERNAME': dbs.mysql_username, 'DB_PASSWORD': dbs.mysql_password} if item.db == 'mysql'
+                else {'DB_USERNAME': dbs.postgres_username, 'DB_PASSWORD': dbs.postgres_password} if item.db == 'postgres'
+                else {})
+               | combine({'JWT_SECRET': jwt_secret} if item.jwt | default(false) else {}) }}
+      loop: "{{ services }}"
+      no_log: true
+
+    - name: Auth service secrets
+      kubernetes.core.k8s:
+        definition:
+          apiVersion: v1
+          kind: Secret
+          metadata: {name: springbootapp-auth-secrets, namespace: "{{ ns }}"}
+          type: Opaque
+          stringData:
+            SPRING_DATASOURCE_PASSWORD: "{{ dbs.postgres_password }}"
+            JWT_SECRET: "{{ jwt_secret }}"
+      no_log: true
+
+    # ── 3. Infrastructure ──
+    - name: env-infra (MySQL, Postgres, Kafka, global config)
+      kubernetes.core.helm:
+        name: env-infra
+        chart_ref: "{{ charts }}/env-infra"
+        release_namespace: "{{ ns }}"
+        wait: true
+        wait_timeout: "{{ wait_timeout }}s"
+
+    # ── 4. Services (all pinned to the verified digests) ──
+    - name: discovery-server first (everything registers with it)
+      kubernetes.core.helm:
+        name: discovery-server
+        chart_ref: "{{ charts }}/banking-service"
+        release_namespace: "{{ ns }}"
+        values_files: ["{{ charts }}/banking-service/values-discovery-server.yaml"]
+        values:
+          image: {tag: "{{ tag }}", digest: "{{ digests['springbootapps-discovery-server'] }}"}
+        wait: true
+        wait_timeout: "{{ wait_timeout }}s"
+
+    - name: Other services (rollouts are awaited together below)
+      kubernetes.core.helm:
+        name: "{{ item.name }}"
+        chart_ref: "{{ charts }}/banking-service"
+        release_namespace: "{{ ns }}"
+        values_files: ["{{ charts }}/banking-service/values-{{ item.name }}.yaml"]
+        values:
+          image: {tag: "{{ tag }}", digest: "{{ digests['springbootapps-' ~ item.name] }}"}
+          appConfig: "{{ {} if item.db == 'none' else {'DB_HOST': item.db, 'DB_NAME': item.db_name} }}"
+      loop: "{{ services | rejectattr('name', 'equalto', 'discovery-server') | list }}"
+      loop_control: {label: "{{ item.name }}"}
+
+    - name: auth-service
+      kubernetes.core.helm:
+        name: "{{ auth.release }}"
+        chart_ref: "{{ charts }}/{{ auth.chart }}"
+        release_namespace: "{{ ns }}"
+        values:
+          image: {tag: "{{ tag }}", digest: "{{ digests[auth.image] }}"}
+          eurekaFromGlobalConfig: true
+          appConfig:
+            SPRING_DATASOURCE_URL: "jdbc:postgresql://postgres:5432/{{ auth.db_name }}"
+            SPRING_DATASOURCE_USERNAME: postgres
+            SPRING_DATASOURCE_PASSWORD: null   # remove the chart default; comes from the Secret
+            SERVER_PORT: "8089"
+
+    - name: frontend
+      kubernetes.core.helm:
+        name: "{{ frontend.release }}"
+        chart_ref: "{{ charts }}/{{ frontend.chart }}"
+        release_namespace: "{{ ns }}"
+        values:
+          image: {tag: "{{ tag }}", digest: "{{ digests[frontend.image] }}"}
+          ingress: {enabled: false}
+
+    # ── 5. Wait for every rollout ──
+    - name: List Deployments in {{ ns }}
+      kubernetes.core.k8s_info:
+        kind: Deployment
+        namespace: "{{ ns }}"
+      register: deployments
+
+    - name: Wait for rollout
+      ansible.builtin.command:
+        argv: [kubectl, rollout, status, "deployment/{{ item }}", -n, "{{ ns }}", "--timeout={{ wait_timeout }}s"]
+      loop: "{{ deployments.resources | map(attribute='metadata.name') | list }}"
+      changed_when: false
+
+    # ── 6. Smoke test through the gateway, from inside the namespace ──
+    - name: Remove previous smoke-test Job
+      kubernetes.core.k8s:
+        api_version: batch/v1
+        kind: Job
+        name: smoke-test
+        namespace: "{{ ns }}"
+        state: absent
+        wait: true
+        delete_options: {propagationPolicy: Background}
+
+    - name: Run smoke-test Job
+      kubernetes.core.k8s:
+        definition:
+          apiVersion: batch/v1
+          kind: Job
+          metadata: {name: smoke-test, namespace: "{{ ns }}"}
+          spec:
+            backoffLimit: 0
+            template:
+              spec:
+                restartPolicy: Never
+                containers:
+                  - name: smoke
+                    image: curlimages/curl:8.11.1
+                    command: [sh, -c, "{{ lookup('ansible.builtin.template', 'smoke-test.sh.j2') }}"]
+
+    - name: Wait for smoke test, then show its output
+      block:
+        - name: Wait for smoke test to finish (pass or fail)
+          kubernetes.core.k8s_info:
+            api_version: batch/v1
+            kind: Job
+            name: smoke-test
+            namespace: "{{ ns }}"
+          register: smoke_job
+          until: >-
+            smoke_job.resources | length > 0 and
+            ((smoke_job.resources[0].status.succeeded | default(0)) > 0 or
+             (smoke_job.resources[0].status.failed | default(0)) > 0)
+          retries: 36
+          delay: 5
+
+        - name: Smoke test must pass
+          ansible.builtin.assert:
+            that: (smoke_job.resources[0].status.succeeded | default(0)) > 0
+            fail_msg: "Smoke test failed. See the output below."
+            quiet: true
+      always:
+        - name: Smoke test output
+          ansible.builtin.command:
+            argv: [kubectl, logs, -n, "{{ ns }}", job/smoke-test]
+          register: smoke_log
+          changed_when: false
+          failed_when: false
+        - name: Show smoke test output
+          ansible.builtin.debug:
+            msg: "{{ smoke_log.stdout_lines }}"
+
+    - name: Done
+      ansible.builtin.debug:
+        msg: "{{ ns }} is running tag {{ tag }} ({{ images | length }} signed images, pinned by digest)."

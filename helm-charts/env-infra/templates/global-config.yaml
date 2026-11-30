@@ -1,0 +1,10 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: global-infrastructure-config
+  labels:
+    app.kubernetes.io/part-of: env-infra
+data:
+{{- range $k, $v := .Values.globalConfig }}
+  {{ $k }}: {{ $v | quote }}
+{{- end }}

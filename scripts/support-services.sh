@@ -7,7 +7,8 @@
 #   ./scripts/support-services.sh stop     # stop containers (Sonar data is kept)
 #
 # Local secrets live in ~/.config/banking-e2e (mode 700), never in the repo:
-#   sonar-admin-password, sonar-token, cosign.key, cosign.password, jwt-<env>
+#   sonar-admin-password, sonar-token, cosign.key, cosign.password, jwt-<env>,
+#   db-<env>-mysql, db-<env>-postgres
 #
 # Endpoints:  SonarQube http://localhost:9000   Vault http://localhost:8200 (token: root)
 set -euo pipefail
@@ -110,10 +111,14 @@ vault_put() {  # vault_put <path>  (JSON object on stdin)
 }
 
 for ENV in "${ENVS[@]}"; do
-  # DB credentials mirror what the charts use today; rotate them in Phase 6
-  # once Ansible creates k8s Secrets from Vault.
-  jq -n '{mysql_username:"root", mysql_password:"root",
-          postgres_username:"postgres", postgres_password:"root"}' | vault_put "banking/$ENV/db"
+  # Random per-environment DB passwords, generated once and kept in
+  # ~/.config/banking-e2e so a re-seed after a Vault restart gives the same
+  # values (MySQL/Postgres only read them when their volume is first created).
+  MYSQL_PW_FILE="$(secret_file "db-$ENV-mysql" rand 24)"
+  PG_PW_FILE="$(secret_file "db-$ENV-postgres" rand 24)"
+  jq -n --rawfile my "$MYSQL_PW_FILE" --rawfile pg "$PG_PW_FILE" \
+    '{mysql_username: "root",     mysql_password: ($my | rtrimstr("\n")),
+      postgres_username: "postgres", postgres_password: ($pg | rtrimstr("\n"))}' | vault_put "banking/$ENV/db"
   JWT_FILE="$(secret_file "jwt-$ENV" sh -c 'openssl rand -hex 32')"
   jq -n --rawfile jwt "$JWT_FILE" '{jwt_secret: ($jwt | rtrimstr("\n"))}' | vault_put "banking/$ENV/auth"
 done

@@ -11,14 +11,17 @@ import java.security.Key;
 @Component
 public class JwtUtil {
 
-    public static final String SECRET = "404E635266556A586E3272357538782F413F4428472B4B6250645367566B5970";
+    // Must match auth-service's jwt.secret. Both read JWT_SECRET, which
+    // ansible/deploy.yml supplies per environment from Vault.
+    @Value("${jwt.secret}")
+    private String secret;
 
     public void validateToken(final String token) {
         Jwts.parserBuilder().setSigningKey(getSignKey()).build().parseClaimsJws(token);
     }
 
     private Key getSignKey() {
-        byte[] keyBytes = Decoders.BASE64.decode(SECRET);
+        byte[] keyBytes = Decoders.BASE64.decode(secret);
         return Keys.hmacShaKeyFor(keyBytes);
     }
 }

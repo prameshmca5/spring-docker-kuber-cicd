@@ -1,0 +1,36 @@
+# Passwords are NOT here: ansible/deploy.yml creates the Secrets
+# mysql-credentials (key: password) and postgres-credentials (key: password)
+# from Vault before installing this chart.
+
+mysql:
+  image: mysql:8.0
+  storage: 5Gi
+  # Databases created on first start (empty volume) by the init script.
+  databases: [account_db, transaction_db, notification_db, payment_db, common_db]
+  resources:
+    requests: {memory: 512Mi, cpu: 100m}
+    limits: {memory: 1Gi}
+
+postgres:
+  image: postgres:15
+  storage: 5Gi
+  databases: [customer_db, employee_db, auth_db]
+  resources:
+    requests: {memory: 128Mi, cpu: 50m}
+    limits: {memory: 512Mi}
+
+kafka:
+  image: apache/kafka:3.8.1
+  resources:
+    requests: {memory: 512Mi, cpu: 200m}
+    limits: {memory: 1Gi}
+
+# Becomes the global-infrastructure-config ConfigMap that every service
+# loads via envFrom (helm-charts/banking-service/templates/deployment.yaml).
+globalConfig:
+  EUREKA_SERVER_URL: "http://discovery-server:8761/eureka"
+  KAFKA_BOOTSTRAP_SERVERS: "kafka:9092"
+  MYSQL_HOST: "mysql"
+  POSTGRES_HOST: "postgres"
+  # Without this the JVM caps the heap at 25% of the container limit.
+  JAVA_TOOL_OPTIONS: "-XX:MaxRAMPercentage=75"
