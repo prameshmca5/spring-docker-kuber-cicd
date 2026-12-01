@@ -29,7 +29,10 @@ pipeline {
   }
 
   environment {
-    PATH = "/opt/homebrew/bin:/usr/local/bin:${env.PATH}"
+    // PATH+EXTRA prepends to the node's PATH. (PATH = "...:${env.PATH}" broke
+    // with "agent none": env.PATH is empty before a node is assigned, so
+    // /bin was lost and every sh step failed with "sh: command not found".)
+    PATH+EXTRA = "/opt/homebrew/bin:/usr/local/bin"
   }
 
   stages {
