@@ -103,6 +103,14 @@ class PlatformWebTest {
     }
 
     @Test
+    void springRequestErrorsKeepTheirStatus() throws Exception {
+        mvc.perform(post("/me").header("X-User-Id", "7")).andExpect(status().isMethodNotAllowed())
+                .andExpect(jsonPath("$.status").value(405));
+        mvc.perform(post("/body").contentType(MediaType.TEXT_PLAIN).content("x")).andExpect(status().isUnsupportedMediaType());
+        mvc.perform(get("/nothing-here")).andExpect(status().isNotFound()).andExpect(jsonPath("$.status").value(404));
+    }
+
+    @Test
     void dependencyFailuresAre503AndBugs500() throws Exception {
         mvc.perform(get("/timeout")).andExpect(status().isServiceUnavailable());
         mvc.perform(get("/boom")).andExpect(status().isInternalServerError())

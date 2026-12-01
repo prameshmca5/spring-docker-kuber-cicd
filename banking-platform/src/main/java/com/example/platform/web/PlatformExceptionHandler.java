@@ -62,6 +62,14 @@ public class PlatformExceptionHandler {
 
     @ExceptionHandler(Exception.class)
     public ResponseEntity<ApiError> unexpected(Exception ex, HttpServletRequest request) {
+        // Spring's own request errors (no handler → 404, wrong method → 405,
+        // wrong content type → 415, ...) carry their status: keep it instead
+        // of reporting a 500.
+        if (ex instanceof org.springframework.web.ErrorResponse er) {
+            HttpStatus status = HttpStatus.valueOf(er.getStatusCode().value());
+            String detail = er.getBody().getDetail();
+            return body(status, detail == null ? status.getReasonPhrase() : detail, List.of(), request);
+        }
         if (isDependencyFailure(ex)) {
             log.warn("Dependency unavailable on {} {}: {}", request.getMethod(), request.getRequestURI(), ex.toString());
             return body(HttpStatus.SERVICE_UNAVAILABLE, "A service this request needs is unavailable. Please try again shortly.", List.of(), request);
