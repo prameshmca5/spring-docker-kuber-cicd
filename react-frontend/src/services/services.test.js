@@ -1,7 +1,7 @@
 import { describe, it, expect, vi } from 'vitest';
 import axios from 'axios';
 import EmployeeService from './EmployeeService';
-import NotificationService from './NotificationService';
+import BankingService from './BankingService';
 
 describe('EmployeeService', () => {
     it('calls the employee endpoints', () => {
@@ -25,11 +25,35 @@ describe('EmployeeService', () => {
     });
 });
 
-describe('NotificationService', () => {
-    it('sends the stored token', () => {
-        localStorage.setItem('token', 'abc');
-        const get = vi.spyOn(axios, 'get').mockResolvedValue({});
-        NotificationService.getNotifications(7);
-        expect(get).toHaveBeenCalledWith('/api/v1/notifications/7', { headers: { Authorization: 'Bearer abc' } });
+describe('BankingService', () => {
+    it('calls the gateway routes and returns the response body', async () => {
+        const get = vi.spyOn(axios, 'get').mockResolvedValue({ data: ['ok'] });
+        const post = vi.spyOn(axios, 'post').mockResolvedValue({ data: { id: 1 } });
+
+        expect(await BankingService.getAccounts(7)).toEqual(['ok']);
+        expect(get).toHaveBeenLastCalledWith('/api/v1/accounts', { params: { customerId: 7 } });
+        await BankingService.getTransactions([1, 2]);
+        expect(get).toHaveBeenLastCalledWith('/api/v1/transactions', { params: { accountId: '1,2' } });
+        await BankingService.getCustomers();
+        expect(get).toHaveBeenLastCalledWith('/api/v1/customers');
+        await BankingService.getPayments();
+        expect(get).toHaveBeenLastCalledWith('/api/v1/payments');
+        await BankingService.getNotifications(7);
+        expect(get).toHaveBeenLastCalledWith('/api/v1/notifications/7');
+
+        expect(await BankingService.openAccount({ a: 1 })).toEqual({ id: 1 });
+        expect(post).toHaveBeenLastCalledWith('/api/v1/accounts', { a: 1 });
+        await BankingService.transfer({ t: 1 });
+        expect(post).toHaveBeenLastCalledWith('/api/v1/accounts/transfer', { t: 1 });
+        await BankingService.createCustomer({ c: 1 });
+        expect(post).toHaveBeenLastCalledWith('/api/v1/customers', { c: 1 });
+        await BankingService.createPayment({ p: 1 });
+        expect(post).toHaveBeenLastCalledWith('/api/v1/payments', { p: 1 });
+    });
+
+    it('skips the call for no accounts', async () => {
+        const get = vi.spyOn(axios, 'get');
+        expect(await BankingService.getTransactions([])).toEqual([]);
+        expect(get).not.toHaveBeenCalled();
     });
 });

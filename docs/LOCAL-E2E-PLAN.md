@@ -54,6 +54,14 @@ The runner must live on the Mac: GitHub's cloud runners cannot reach a cluster o
 minikube ingress controller, which picks the environment's frontend by host name. The frontend's nginx serves the React app and proxies
 `/api/` to that environment's api-gateway.
 
+**Website (CloudBank UI):** a sidebar + top-bar internet-banking layout (`react-frontend/src/layout`, pages in `src/pages`).
+Real data: Dashboard, Accounts (open account), Transactions (filter, CSV), Transfers (by account number), Bill Payments
+(payment-service, `SCHEDULED`), Customers, Employees, Notifications. Cards, Deposits, Loans and Investments use sample data from
+`src/data/demoData.js` and say "Demo data" on screen. APIs behind them: account-service `GET/POST /api/v1/accounts`,
+`POST /api/v1/accounts/transfer` (both balances in one DB transaction, history recorded in transaction-service via Feign before commit,
+Kafka notifications to both customers); transaction-service `GET /api/v1/transactions?accountId=1,2`, `POST`; customer-service
+`GET/POST/PUT /api/v1/customers`. The logged-in user's id (JWT `userId`) is the customer id.
+
 **HTTPS / certificates:** a local root CA (`~/.config/banking-e2e/ca.crt` + `ca.key`, also in Vault `secret/ci/ca`, valid 10 years, made by
 `scripts/support-services.sh`) is loaded into cert-manager as the ClusterIssuer `banking-ca` (`./scripts/certificates.sh`). Every deploy
 ensures the Certificate `banking-tls` for `<env>.banking.localhost` (90 days, ECDSA, renewed by cert-manager 30 days before expiry) and

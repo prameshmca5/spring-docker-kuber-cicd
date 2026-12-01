@@ -18,12 +18,14 @@ class BankTransactionTest {
         t.setAccountId(42L);
         t.setAmount(99.0);
         t.setType("DEBIT");
+        t.setDescription("Rent");
         t.setTimestamp(at);
 
         assertThat(t.getId()).isEqualTo(1L);
         assertThat(t.getAccountId()).isEqualTo(42L);
         assertThat(t.getAmount()).isEqualTo(99.0);
         assertThat(t.getType()).isEqualTo("DEBIT");
+        assertThat(t.getDescription()).isEqualTo("Rent");
         assertThat(t.getTimestamp()).isEqualTo(at);
     }
 
