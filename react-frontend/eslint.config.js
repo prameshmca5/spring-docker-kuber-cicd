@@ -35,4 +35,9 @@ export default defineConfig([
       'react-hooks/globals': 'off',
     },
   },
+  // Build configuration runs in Node.
+  {
+    files: ['vite.config.js'],
+    languageOptions: { globals: globals.node },
+  },
 ])

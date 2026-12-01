@@ -48,7 +48,8 @@ The runner must live on the Mac: GitHub's cloud runners cannot reach a cluster o
 | Pipelines, test results | http://localhost:9090 → SIT: `banking-backend`, `banking-frontend`, `banking-infra`; OAT: `banking-oat`; daily `banking-cert-check` (log in with your Jenkins user) |
 | Certificates | `./scripts/cert-check.sh` (validity, days left), `kubectl get certificate -A` |
 | Central logs (ELK) | https://kibana.banking.localhost (login `admin` / `admin`, or `elastic` with `~/.config/banking-e2e/elastic-password`) → Discover → "Banking logs" |
-| Code in your IDE on SIT data | `./scripts/dev-connect.sh sit`, then VS Code → Run and Debug → "Local: <service> (SIT data)" |
+| Website with `npm run dev` | `./scripts/dev-connect.sh sit`, then `cd react-frontend && npm run dev` → http://localhost:5173 (API: SIT's gateway) |
+| A service from your IDE | `./scripts/dev-connect.sh sit account-service`, then run "Local: account-service" **and** "Local: api-gateway" in VS Code |
 | Sample data | `./scripts/seed-data.sh sit` (demo logins `ravi.kumar`, `priya.sharma`, `arjun.mehta`, `ananya.iyer`, `vikram.singh` / `Demo@12345`) |
 | SonarQube / Vault | http://localhost:9000 / http://localhost:8200/ui (token `root`) |
 | Cluster | `k9s -n sit`, `minikube dashboard`, `kubectl get pods -n sit` |
@@ -65,6 +66,19 @@ calls to the forwarded SIT services, plain-text logs. IntelliJ: use the env file
 `--spring.config.additional-location=optional:file:dev/`. Database view in the IDE: the MySQL/Postgres details the script prints. Kafka
 from the Mac needs `127.0.0.1 kafka.sit.svc.cluster.local` in `/etc/hosts` (the script prints the line). Changes you make locally are real
 SIT data. Call a local service as a signed-in user with the gateway's header, e.g. `curl -H 'X-User-Id: 42' localhost:8081/api/v1/accounts`.
+**Mixing local and SIT** (`./scripts/dev-connect.sh sit <service>...`): name the services you'll run in the IDE; everything else stays
+in SIT. The script then writes `<SERVICE>_URL=http://localhost:<port>` into every env file (the gateway's routes and Feign calls follow
+those, defaults in `dev/application-local.yml` point at the SIT forwards), adds api-gateway to the local list (the website's calls must
+pass a gateway that knows your service) and points `npm run dev` at it (`react-frontend/.env.development.local`, `API_TARGET`):
+
+| Command | Run in the IDE | `npm run dev` calls |
+|---|---|---|
+| `dev-connect.sh sit` | nothing | SIT's gateway (`localhost:18080`) → SIT services |
+| `dev-connect.sh sit account-service` | account-service, api-gateway | local gateway (`localhost:8080`) → local account-service, SIT for the rest |
+| `dev-connect.sh sit account-service payment-service` | both + api-gateway | local gateway → the two local services, SIT for the rest |
+
+Restart `npm run dev` after changing the list. "http proxy error … ECONNREFUSED" from Vite means nothing listens where `API_TARGET`
+points: start dev-connect (and the local api-gateway when you named services).
 
 **Architecture:** business services share the library **`banking-platform`** (root module, auto-configured): one error body
 (`ApiError`: status, message, details, path, traceId), `Caller` (the gateway's `X-User-Id` / `X-User-Role`) as a controller parameter,

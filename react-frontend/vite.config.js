@@ -1,15 +1,17 @@
-import { defineConfig } from 'vite'
+import { defineConfig, loadEnv } from 'vite'
 import react from '@vitejs/plugin-react'
 
 // https://vite.dev/config/
-export default defineConfig({
+export default defineConfig(({ mode }) => ({
   plugins: [react()],
-  // `npm run dev`: send /api to the gateway (kubectl -n sit port-forward
-  // svc/api-gateway 8080:8080), same origin as in the cluster where the
-  // frontend's nginx proxies /api/. So no service needs CORS.
+  // `npm run dev`: /api goes to an api-gateway, same origin as in the cluster
+  // (where nginx proxies /api/), so no service needs CORS. API_TARGET, from
+  // .env.development.local (written by scripts/dev-connect.sh) or the shell:
+  //   http://localhost:18080  SIT's gateway, forwarded by dev-connect.sh (default)
+  //   http://localhost:8080   an api-gateway running in your IDE
   server: {
     proxy: {
-      '/api': 'http://localhost:8080',
+      '/api': loadEnv(mode, process.cwd(), '').API_TARGET || 'http://localhost:18080',
     },
   },
   // `npm test` / `npm run test:coverage` (Vitest). coverage/lcov.info is read
@@ -27,4 +29,4 @@ export default defineConfig({
       exclude: ['src/main.jsx', 'src/test/**', 'src/**/*.test.{js,jsx}'],
     },
   },
-})
+}))

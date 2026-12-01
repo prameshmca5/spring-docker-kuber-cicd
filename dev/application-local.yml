@@ -17,10 +17,11 @@ spring:
     openfeign:
       client:
         config:
-          # Feign calls go to the SIT services forwarded by dev-connect.sh.
-          account-service: {url: "http://localhost:18081"}
-          transaction-service: {url: "http://localhost:18083"}
-          payment-service: {url: "http://localhost:18085"}
+          # Feign calls: to the SIT services forwarded by dev-connect.sh, or to
+          # a service also running locally (see the *_URL values below).
+          account-service: {url: "${ACCOUNT_URL}"}
+          transaction-service: {url: "${TRANSACTION_URL}"}
+          payment-service: {url: "${PAYMENT_URL}"}
   kafka:
     # Kafka advertises kafka.sit.svc.cluster.local:9092; dev-connect.sh tells
     # you the one /etc/hosts line that maps it to 127.0.0.1.
@@ -31,3 +32,16 @@ spring:
   jpa:
     show-sql: false
 # Plain-text console logs for this profile: see each logback-spring.xml.
+
+# Where each service is when running locally. Defaults: SIT, through the
+# forwards of scripts/dev-connect.sh. `dev-connect.sh sit <service>...` sets
+# <SERVICE>_URL=http://localhost:<port> in the env files for the services you
+# run in the IDE, so a local api-gateway (and Feign) send their traffic there.
+AUTH_URL: http://localhost:18089
+ACCOUNT_URL: http://localhost:18081
+CUSTOMER_URL: http://localhost:18082
+TRANSACTION_URL: http://localhost:18083
+NOTIFICATION_URL: http://localhost:18084
+PAYMENT_URL: http://localhost:18085
+EMPLOYEE_URL: http://localhost:18086
+COMMON_URL: http://localhost:18087

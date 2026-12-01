@@ -13,49 +13,52 @@ spring:
                 locator:
                     enabled: false
                     lower-case-service-id: true
+            # Each route's target can be overridden (ACCOUNT_URL, ...): the local profile
+            # (dev/application-local.yml) points them at SIT through dev-connect.sh, or at
+            # a service running in your IDE.
             routes:
                 - id: auth-service
-                  uri: http://springbootapp-auth-springbootapp-chart:8089
+                  uri: ${AUTH_URL:http://springbootapp-auth-springbootapp-chart:8089}
                   predicates:
                       - Path=/api/v1/auth/**
                 - id: employee-service
-                  uri: http://employee-service:8086
+                  uri: ${EMPLOYEE_URL:http://employee-service:8086}
                   predicates:
                       - Path=/api/v1/employees/**
                   filters:
                       - AuthenticationFilter
                 - id: account-service
-                  uri: http://account-service:8081
+                  uri: ${ACCOUNT_URL:http://account-service:8081}
                   predicates:
                       - Path=/api/v1/accounts/**
                   filters:
                       - AuthenticationFilter
                 - id: customer-service
-                  uri: http://customer-service:8082
+                  uri: ${CUSTOMER_URL:http://customer-service:8082}
                   predicates:
                       - Path=/api/v1/customers/**
                   filters:
                       - AuthenticationFilter
                 - id: transaction-service
-                  uri: http://transaction-service:8083
+                  uri: ${TRANSACTION_URL:http://transaction-service:8083}
                   predicates:
                       - Path=/api/v1/transactions/**,/api/v1/ledger/**
                   filters:
                       - AuthenticationFilter
                 - id: notification-service
-                  uri: http://notification-service:8084
+                  uri: ${NOTIFICATION_URL:http://notification-service:8084}
                   predicates:
                       - Path=/api/v1/notifications/**
                   filters:
                       - AuthenticationFilter
                 - id: payment-service
-                  uri: http://payment-service:8085
+                  uri: ${PAYMENT_URL:http://payment-service:8085}
                   predicates:
                       - Path=/api/v1/payments/**
                   filters:
                       - AuthenticationFilter
                 - id: common-service
-                  uri: http://common-service:8087
+                  uri: ${COMMON_URL:http://common-service:8087}
                   predicates:
                       - Path=/api/common/**
                   filters:
