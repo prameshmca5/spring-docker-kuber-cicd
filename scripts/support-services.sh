@@ -8,7 +8,8 @@
 #
 # Local secrets live in ~/.config/banking-e2e (mode 700), never in the repo:
 #   sonar-admin-password, sonar-token, cosign.key, cosign.password, jwt-<env>,
-#   db-<env>-mysql, db-<env>-postgres, ca.key + ca.crt (local root CA)
+#   db-<env>-mysql, db-<env>-postgres, admin-<env> (website admin password,
+#   user bankadmin), ca.key + ca.crt (local root CA)
 #
 # Endpoints:  SonarQube http://localhost:9000   Vault http://localhost:8200 (token: root)
 set -euo pipefail
@@ -136,7 +137,11 @@ for ENV in "${ENVS[@]}"; do
     '{mysql_username: "root",     mysql_password: ($my | rtrimstr("\n")),
       postgres_username: "postgres", postgres_password: ($pg | rtrimstr("\n"))}' | vault_put "banking/$ENV/db"
   JWT_FILE="$(secret_file "jwt-$ENV" sh -c 'openssl rand -hex 32')"
-  jq -n --rawfile jwt "$JWT_FILE" '{jwt_secret: ($jwt | rtrimstr("\n"))}' | vault_put "banking/$ENV/auth"
+  # Bank admin login for the website (ROLE_ADMIN: Customers, Employees pages).
+  ADMIN_PW_FILE_ENV="$(secret_file "admin-$ENV" rand 20)"
+  jq -n --rawfile jwt "$JWT_FILE" --rawfile apw "$ADMIN_PW_FILE_ENV" \
+    '{jwt_secret: ($jwt | rtrimstr("\n")), admin_username: "bankadmin", admin_password: ($apw | rtrimstr("\n"))}' \
+    | vault_put "banking/$ENV/auth"
 done
 
 jq -n --rawfile key "$SECRETS/cosign.key" --rawfile pw "$COSIGN_PW_FILE" \

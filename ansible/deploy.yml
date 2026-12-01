@@ -151,6 +151,8 @@
       ansible.builtin.set_fact:
         dbs: "{{ vault.results[0].json.data.data }}"
         jwt_secret: "{{ vault.results[1].json.data.data.jwt_secret }}"
+        bank_admin: "{{ {'username': vault.results[1].json.data.data.admin_username | default(''),
+                         'password': vault.results[1].json.data.data.admin_password | default('')} }}"
       no_log: true
 
     # The MySQL image's admin account is always "root" (MYSQL_ROOT_PASSWORD);
@@ -162,9 +164,12 @@
           - dbs.postgres_username | default('') | length > 0
           - dbs.mysql_password | default('') | length > 0
           - dbs.postgres_password | default('') | length > 0
+          - bank_admin.username | length > 0
+          - bank_admin.password | length > 0
         fail_msg: >-
           secret/banking/{{ env }}/db needs mysql_username (must be root), mysql_password,
-          postgres_username and postgres_password
+          postgres_username and postgres_password; secret/banking/{{ env }}/auth needs admin_username and
+          admin_password (./scripts/support-services.sh seeds both)
         quiet: true
 
     - name: Namespace {{ ns }}
@@ -212,6 +217,9 @@
             SPRING_DATASOURCE_USERNAME: "{{ dbs.postgres_username }}"
             SPRING_DATASOURCE_PASSWORD: "{{ dbs.postgres_password }}"
             JWT_SECRET: "{{ jwt_secret }}"
+            # Bank admin (ROLE_ADMIN), ensured by auth-service at startup.
+            APP_ADMIN_USERNAME: "{{ bank_admin.username }}"
+            APP_ADMIN_PASSWORD: "{{ bank_admin.password }}"
       no_log: true
 
     # ── TLS certificate for the website (cert-manager, local CA) ──
@@ -405,6 +413,11 @@
                     # ca.crt of the site certificate's issuer: the HTTPS check
                     # verifies the chain like a browser that trusts the local CA.
                     volumeMounts: [{name: tls, mountPath: /tls, readOnly: true}]
+                    # Admin login for the admin-only routes, from the Secret
+                    # (not written into the Job spec).
+                    env:
+                      - {name: ADMIN_USER, valueFrom: {secretKeyRef: {name: springbootapp-auth-secrets, key: APP_ADMIN_USERNAME}}}
+                      - {name: ADMIN_PASS, valueFrom: {secretKeyRef: {name: springbootapp-auth-secrets, key: APP_ADMIN_PASSWORD}}}
                 volumes:
                   - name: tls
                     secret: {secretName: "{{ tls_secret }}", items: [{key: ca.crt, path: ca.crt}]}

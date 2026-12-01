@@ -63,6 +63,12 @@ cert_min_days: 14
 # Smoke test (ansible/templates/smoke-test.sh.j2): logs in through the gateway,
 # then calls each service route with the token. Fails on 000/5xx and on
 # 401/403 (would mean gateway and auth-service disagree on the JWT secret).
+# Routes only bank admins (ROLE_ADMIN) may use. The smoke test calls them
+# with the admin's token (expects 200) and a customer's (expects 403).
+admin_paths:
+  - /api/v1/customers
+  - /api/v1/employees
+
 smoke_paths:
   - /actuator/health
   - /api/v1/auth/login

@@ -53,9 +53,22 @@ c=$(code $TLS -X POST -H 'Content-Type: application/json' \
 # 404/405/400 are accepted: no handler at that exact path. On master,
 # account/customer/transaction have no REST controllers, so 404 is expected
 # there; their health is proven by the direct /actuator/health checks above.
-for p in {{ smoke_paths | reject('search', '^/(actuator|api/v1/auth)') | join(' ') }}; do
+for p in {{ smoke_paths | reject('search', '^/(actuator|api/v1/auth)') | difference(admin_paths) | join(' ') }}; do
   c=$(code -H "Authorization: Bearer $TOKEN" $GW$p); echo "$c GET $p"
   case "$c" in 000|5*|401|403) fail=1 ;; esac
+done
+
+# Admin-only routes: a customer's token must get 403, the bank admin's 200.
+c=$(code -X POST -H 'Content-Type: application/json' \
+  -d "{\"username\":\"$ADMIN_USER\",\"password\":\"$ADMIN_PASS\"}" \
+  $GW/api/v1/auth/login); echo "$c POST /api/v1/auth/login (bank admin)"
+ADMIN_TOKEN=$(sed -n 's/.*"token":"\([^"]*\)".*/\1/p' /tmp/body)
+grep -q '"role":"ROLE_ADMIN"' /tmp/body || { echo "   admin login did not return ROLE_ADMIN"; fail=1; }
+for p in {{ admin_paths | join(' ') }}; do
+  c=$(code -H "Authorization: Bearer $TOKEN" $GW$p); echo "$c GET $p (customer, expect 403)"
+  [ "$c" = 403 ] || fail=1
+  c=$(code -H "Authorization: Bearer $ADMIN_TOKEN" $GW$p); echo "$c GET $p (bank admin, expect 200)"
+  [ "$c" = 200 ] || fail=1
 done
 
 [ "$fail" = 0 ] && echo "SMOKE TEST PASSED" || echo "SMOKE TEST FAILED"
