@@ -1,6 +1,6 @@
 import React, { useState, useContext } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
-import { AuthContext } from '../context/AuthContext';
+import { AuthContext } from '../context/authContextObject';
 import { ShieldCheck, User, Lock, ArrowRight } from 'lucide-react';
 
 const Login = () => {

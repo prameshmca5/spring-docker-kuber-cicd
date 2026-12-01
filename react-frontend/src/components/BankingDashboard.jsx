@@ -1,7 +1,7 @@
 import React, { useContext, useState, useEffect } from 'react';
 import { Link, NavLink, Outlet, useNavigate } from 'react-router-dom';
 import { Landmark, User, Bell, LayoutDashboard, CreditCard, ArrowRightLeft, Settings, LogOut, AlertTriangle, MessageSquare } from 'lucide-react';
-import { AuthContext } from '../context/AuthContext';
+import { AuthContext } from '../context/authContextObject';
 import NotificationService from '../services/NotificationService';
 
 const BankingDashboard = () => {

@@ -1,6 +1,6 @@
 import React, { useContext } from 'react';
 import { Navigate, Outlet, useLocation } from 'react-router-dom';
-import { AuthContext } from '../context/AuthContext';
+import { AuthContext } from '../context/authContextObject';
 
 const ProtectedRoute = () => {
     const { token } = useContext(AuthContext);
