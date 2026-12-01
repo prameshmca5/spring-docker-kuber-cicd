@@ -10,7 +10,6 @@ spring:
     username: ${DB_USERNAME:root}
     password: ${DB_PASSWORD:root}
   jpa:
-    database-platform: org.hibernate.dialect.MySQL8Dialect
     hibernate:
       ddl-auto: update
     show-sql: false   # SQL lines are not JSON; they cluttered the central logs
