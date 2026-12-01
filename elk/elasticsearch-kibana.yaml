@@ -81,8 +81,10 @@ metadata:
   namespace: logging
   annotations:
     cert-manager.io/cluster-issuer: banking-ca
+    konghq.com/protocols: https
+    konghq.com/https-redirect-status-code: "308"
 spec:
-  ingressClassName: nginx
+  ingressClassName: kong   # through the Kong edge gateway (scripts/kong.sh)
   tls:
     - hosts: [kibana.banking.localhost]
       secretName: kibana-tls

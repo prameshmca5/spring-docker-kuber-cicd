@@ -48,15 +48,22 @@ frontend:
 # to the minikube ingress controller, which routes by this host name.
 web_domain: banking.localhost
 web_host: "{{ env }}.{{ web_domain }}"
-ingress_controller_host: ingress-nginx-controller.ingress-nginx.svc.cluster.local
+ingress_controller_host: kong-gateway-proxy.kong.svc.cluster.local   # Kong proxy (smoke test)
 
 # HTTPS for the website (scripts/certificates.sh sets up cert-manager and the
 # ClusterIssuer). Each deploy ensures Certificate tls_secret for web_host;
 # cert-manager renews it renew_before expiry. Smoke tests (and the daily
 # banking-cert-check job) fail when fewer than cert_min_days remain.
 cert_issuer: banking-ca
-# Ingress controller class for the website and /api/ (nginx; kong once Kong is the edge gateway).
-ingress_class: nginx
+# Edge gateway: Kong (scripts/kong.sh). Ingress class for the website and
+# /api/, the annotations every banking Ingress gets (https only, 308 redirect)
+# and the rate limits Kong enforces per client IP.
+ingress_class: kong
+edge_annotations:
+  konghq.com/protocols: https
+  konghq.com/https-redirect-status-code: "308"
+api_rate_limit_per_minute: 300
+login_rate_limit_per_minute: 20
 tls_secret: banking-tls
 cert_duration: 2160h       # 90 days
 cert_renew_before: 720h    # renewed 30 days before expiry (at day 60)

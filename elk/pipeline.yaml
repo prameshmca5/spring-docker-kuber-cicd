@@ -94,7 +94,7 @@ spec:
               when:
                 not:
                   regexp:
-                    kubernetes.namespace: "^(sit|oat|sit-web|oat-web|ingress-nginx|cert-manager)$"
+                    kubernetes.namespace: "^(sit|oat|sit-web|oat-web|kong|ingress-nginx|cert-manager)$"
     output.logstash:
       hosts: ["logs-ls-beats.logging.svc:5044"]
   daemonSet:

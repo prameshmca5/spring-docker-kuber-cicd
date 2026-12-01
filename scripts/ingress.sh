@@ -26,20 +26,29 @@ if ! minikube addons list -o json | jq -e '.ingress.Status == "enabled"' >/dev/n
 fi
 kubectl -n ingress-nginx rollout status deploy/ingress-nginx-controller --timeout=180s
 
-echo "=> Mac forwarder on localhost:80 and :443"
+# Edge: Kong when installed (scripts/kong.sh, NodePorts 30080/30443), else
+# ingress-nginx on the node's ports 80/443.
+if [ "${EDGE:-}" = kong ] || kubectl -n kong get svc kong-gateway-proxy >/dev/null 2>&1; then
+  EDGE=kong; HTTP_TARGET=30080; HTTPS_TARGET=30443
+else
+  EDGE=ingress-nginx; HTTP_TARGET=80; HTTPS_TARGET=443
+fi
+
+echo "=> Mac forwarder on localhost:80 and :443 → $EDGE"
 # Recreated if missing, from before HTTPS (port 80 only) or without its fixed
 # IP 192.168.49.251 (a dynamic IP could take the minikube node's own address
 # after a Docker Desktop restart: "Address already in use", node won't start).
 FWD_IP=192.168.49.251
 if ! $DOCKER port "$NAME" 443/tcp >/dev/null 2>&1 \
    || [ "$($DOCKER inspect "$NAME" --format '{{(index .NetworkSettings.Networks "minikube").IPAMConfig.IPv4Address}}' 2>/dev/null)" != "$FWD_IP" ] \
+   || [ "$($DOCKER inspect "$NAME" --format '{{index .Config.Labels "edge"}}' 2>/dev/null)" != "$EDGE" ] \
    || ! $DOCKER ps --format '{{.Names}}' | grep -qx "$NAME"; then
   $DOCKER rm -f "$NAME" >/dev/null 2>&1 || true
-  $DOCKER run -d --name "$NAME" --restart unless-stopped \
+  $DOCKER run -d --name "$NAME" --restart unless-stopped --label edge="$EDGE" \
     --network minikube --ip "$FWD_IP" -p 127.0.0.1:80:80 -p 127.0.0.1:443:443 \
     --entrypoint sh alpine/socat -c \
-    'socat tcp-listen:80,fork,reuseaddr tcp-connect:minikube:80 &
-     exec socat tcp-listen:443,fork,reuseaddr tcp-connect:minikube:443' >/dev/null
+    "socat tcp-listen:80,fork,reuseaddr tcp-connect:minikube:$HTTP_TARGET &
+     exec socat tcp-listen:443,fork,reuseaddr tcp-connect:minikube:$HTTPS_TARGET" >/dev/null
 fi
 
 # Any answer from nginx (404 for an unknown host is fine) means the path works.

@@ -1,0 +1,43 @@
+# Plugins Kong applies to every route (label global: "true").
+---
+# X-Request-ID on every request (generated if the client sent none) and
+# echoed in the response: quote it when reporting a problem.
+apiVersion: configuration.konghq.com/v1
+kind: KongClusterPlugin
+metadata:
+  name: request-id
+  annotations: {kubernetes.io/ingress.class: kong}
+  labels: {global: "true"}
+plugin: correlation-id
+config:
+  header_name: X-Request-ID
+  generator: uuid
+  echo_downstream: true
+---
+# Browser security headers for the website and the API.
+apiVersion: configuration.konghq.com/v1
+kind: KongClusterPlugin
+metadata:
+  name: security-headers
+  annotations: {kubernetes.io/ingress.class: kong}
+  labels: {global: "true"}
+plugin: response-transformer
+config:
+  add:
+    headers:
+      - "Strict-Transport-Security: max-age=31536000"
+      - "X-Content-Type-Options: nosniff"
+      - "X-Frame-Options: DENY"
+      - "Referrer-Policy: strict-origin-when-cross-origin"
+---
+# No request body larger than 1 MB (the banking API never needs more).
+apiVersion: configuration.konghq.com/v1
+kind: KongClusterPlugin
+metadata:
+  name: request-size
+  annotations: {kubernetes.io/ingress.class: kong}
+  labels: {global: "true"}
+plugin: request-size-limiting
+config:
+  allowed_payload_size: 1
+  size_unit: megabytes

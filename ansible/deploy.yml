@@ -327,10 +327,25 @@
         timeout: "{{ wait_timeout }}s"
       when: "'auth-service' in deploy_set"
 
+    # Kong rate limits for this environment's API (per client IP, per minute):
+    # all of /api/, and a much lower one for login/registration (password
+    # guessing). Over the limit: 429 with Retry-After.
+    - name: Kong rate-limit plugins ({{ ns }})
+      kubernetes.core.k8s:
+        definition:
+          apiVersion: configuration.konghq.com/v1
+          kind: KongPlugin
+          metadata: {name: "{{ item.name }}", namespace: "{{ ns }}"}
+          plugin: rate-limiting
+          config: {minute: "{{ item.minute }}", limit_by: ip, policy: local}
+      loop:
+        - {name: api-rate-limit, minute: "{{ api_rate_limit_per_minute }}"}
+        - {name: login-rate-limit, minute: "{{ login_rate_limit_per_minute }}"}
+
     # The public entry for the API: https://<env>.banking.localhost/api/ goes
-    # straight to the api-gateway in <env> (the website's namespace only
-    # serves the page). Same host as the website's Ingress: the controller
-    # merges both by path.
+    # through Kong straight to the api-gateway in <env> (the website's
+    # namespace only serves the page). Same host as the website's Ingress:
+    # the controller merges both by path.
     - name: Ingress /api/ → api-gateway ({{ ns }})
       kubernetes.core.k8s:
         definition:
@@ -339,6 +354,7 @@
           metadata:
             name: api
             namespace: "{{ ns }}"
+            annotations: "{{ edge_annotations | combine({'konghq.com/plugins': 'api-rate-limit'}) }}"
           spec:
             ingressClassName: "{{ ingress_class }}"
             tls: [{secretName: "{{ tls_secret }}", hosts: ["{{ web_host }}"]}]
@@ -349,6 +365,25 @@
                     - path: /api/
                       pathType: Prefix
                       backend: {service: {name: api-gateway, port: {number: 8080}}}
+
+    - name: Ingress /api/v1/auth/login|register (stricter rate limit, {{ ns }})
+      kubernetes.core.k8s:
+        definition:
+          apiVersion: networking.k8s.io/v1
+          kind: Ingress
+          metadata:
+            name: api-auth
+            namespace: "{{ ns }}"
+            annotations: "{{ edge_annotations | combine({'konghq.com/plugins': 'login-rate-limit'}) }}"
+          spec:
+            ingressClassName: "{{ ingress_class }}"
+            tls: [{secretName: "{{ tls_secret }}", hosts: ["{{ web_host }}"]}]
+            rules:
+              - host: "{{ web_host }}"
+                http:
+                  paths:
+                    - {path: /api/v1/auth/login, pathType: Exact, backend: {service: {name: api-gateway, port: {number: 8080}}}}
+                    - {path: /api/v1/auth/register, pathType: Exact, backend: {service: {name: api-gateway, port: {number: 8080}}}}
 
     # First: the controller refuses a second Ingress for the same host and
     # path, so the old website (in <env>) goes before the new one is installed.
@@ -371,9 +406,10 @@
           ingress:
             enabled: true
             className: "{{ ingress_class }}"
+            annotations: "{{ edge_annotations }}"
             hosts: [{host: "{{ web_host }}", paths: [{path: /, pathType: Prefix}]}]
-            # HTTPS with the cert-manager certificate; ingress-nginx then
-            # redirects http:// to https:// (308).
+            # HTTPS with the cert-manager certificate; Kong redirects http:// to
+            # https:// (308, edge_annotations).
             tls: [{secretName: "{{ tls_secret }}", hosts: ["{{ web_host }}"]}]
         wait: true
         timeout: "{{ wait_timeout }}s"
