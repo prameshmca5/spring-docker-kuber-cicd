@@ -43,11 +43,19 @@ class NotificationServiceTest {
                 notification(3, 7, "newer", t.plusHours(1))));
         MockMvc mvc = MockMvcBuilders.standaloneSetup(new NotificationController(repository)).build();
 
-        mvc.perform(get("/api/v1/notifications/7"))
+        mvc.perform(get("/api/v1/notifications/7").header("X-User-Id", "7"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$", hasSize(2)))
                 .andExpect(jsonPath("$[0].message").value("newer"))
                 .andExpect(jsonPath("$[1].message").value("older"));
+    }
+
+    @Test
+    void onlyTheCustomerCanReadTheirNotifications() throws Exception {
+        MockMvc mvc = MockMvcBuilders.standaloneSetup(new NotificationController(repository)).build();
+        mvc.perform(get("/api/v1/notifications/7").header("X-User-Id", "8")).andExpect(status().isForbidden());
+        mvc.perform(get("/api/v1/notifications/7")).andExpect(status().isUnauthorized());
+        org.mockito.Mockito.verifyNoInteractions(repository);
     }
 
     @Test

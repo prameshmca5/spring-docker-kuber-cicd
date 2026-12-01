@@ -22,8 +22,8 @@ const Accounts = () => {
         setBusy(true);
         setMessage(null);
         try {
+            // The owner is the signed-in user (the gateway tells account-service who that is).
             const account = await BankingService.openAccount({
-                customerId: user?.userId,
                 accountType: form.accountType,
                 initialDeposit: form.initialDeposit === '' ? 0 : Number(form.initialDeposit),
             });

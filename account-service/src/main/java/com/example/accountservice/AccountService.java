@@ -28,18 +28,25 @@ public class AccountService {
         this.kafka = kafka;
     }
 
-    public List<Account> list(Long customerId) {
-        return customerId == null ? repository.findAll() : repository.findByCustomerId(customerId);
+    /** The caller's accounts. */
+    public List<Account> list(Long ownerId) {
+        return repository.findByCustomerId(ownerId);
     }
 
-    public Account get(Long id) {
-        return repository.findById(id).orElseThrow(() -> new AccountNotFoundException("Account " + id + " not found"));
+    /**
+     * One of the caller's accounts. Another customer's account is reported
+     * as not found, so callers can't probe which ids exist.
+     */
+    public Account get(Long id, Long ownerId) {
+        return repository.findById(id)
+                .filter(a -> ownerId.equals(a.getCustomerId()))
+                .orElseThrow(() -> new AccountNotFoundException("Account " + id + " not found"));
     }
 
     @Transactional
-    public Account open(OpenAccountRequest request) {
+    public Account open(Long ownerId, OpenAccountRequest request) {
         Account account = new Account();
-        account.setCustomerId(request.customerId());
+        account.setCustomerId(ownerId);
         account.setAccountType(request.accountType());
         account.setBalance(request.initialDeposit() == null ? 0.0 : request.initialDeposit());
         account.setAccountNumber(newAccountNumber());
@@ -57,11 +64,12 @@ public class AccountService {
     /**
      * Moves money between two accounts. Both balances change in one database
      * transaction; the history entries are recorded in transaction-service
-     * before it commits, so a failure there rolls the balances back.
+     * before it commits, so a failure there rolls the balances back. The
+     * source must be the caller's account; the destination can be anyone's.
      */
     @Transactional
-    public Account transfer(TransferRequest request) {
-        Account from = get(request.fromAccountId());
+    public Account transfer(Long ownerId, TransferRequest request) {
+        Account from = get(request.fromAccountId(), ownerId);   // only from your own account
         Account to = repository.findByAccountNumber(request.toAccountNumber().trim())
                 .orElseThrow(() -> new AccountNotFoundException("No account with number " + request.toAccountNumber()));
         if (from.getId().equals(to.getId())) {

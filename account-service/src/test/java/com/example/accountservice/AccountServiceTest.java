@@ -41,17 +41,21 @@ class AccountServiceTest {
     }
 
     @Test
-    void listsAllOrOneCustomersAccounts() {
-        when(repository.findAll()).thenReturn(List.of(account(1, 7, 10, "CB1")));
-        when(repository.findByCustomerId(7L)).thenReturn(List.of());
-        assertThat(service.list(null)).hasSize(1);
-        assertThat(service.list(7L)).isEmpty();
+    void listsTheOwnersAccounts() {
+        when(repository.findByCustomerId(7L)).thenReturn(List.of(account(1, 7, 10, "CB1")));
+        assertThat(service.list(7L)).hasSize(1);
+        verify(repository, never()).findAll();
     }
 
     @Test
-    void getThrowsForAnUnknownAccount() {
+    void getsOnlyTheOwnersAccount() {
+        when(repository.findById(1L)).thenReturn(Optional.of(account(1, 7, 10, "CB1")));
         when(repository.findById(9L)).thenReturn(Optional.empty());
-        assertThatThrownBy(() -> service.get(9L))
+        assertThat(service.get(1L, 7L).getAccountNumber()).isEqualTo("CB1");
+        // Someone else's account looks exactly like a missing one.
+        assertThatThrownBy(() -> service.get(1L, 8L))
+                .isInstanceOf(AccountNotFoundException.class).hasMessage("Account 1 not found");
+        assertThatThrownBy(() -> service.get(9L, 7L))
                 .isInstanceOf(AccountNotFoundException.class).hasMessage("Account 9 not found");
     }
 
@@ -64,7 +68,7 @@ class AccountServiceTest {
             return a;
         });
 
-        Account opened = service.open(new OpenAccountRequest(7L, "SAVINGS", 1000.0));
+        Account opened = service.open(7L, new OpenAccountRequest("SAVINGS", 1000.0));
 
         assertThat(opened.getAccountNumber()).matches("CB\\d{10}");
         assertThat(opened.getBalance()).isEqualTo(1000.0);
@@ -80,7 +84,7 @@ class AccountServiceTest {
     @Test
     void openingWithoutADepositStartsAtZeroAndRecordsNothing() {
         when(repository.save(any(Account.class))).thenAnswer(inv -> inv.getArgument(0));
-        Account opened = service.open(new OpenAccountRequest(7L, "CURRENT", null));
+        Account opened = service.open(7L, new OpenAccountRequest("CURRENT", null));
         assertThat(opened.getBalance()).isZero();
         verifyNoInteractions(transactions);
     }
@@ -92,7 +96,7 @@ class AccountServiceTest {
         when(repository.findById(1L)).thenReturn(Optional.of(from));
         when(repository.findByAccountNumber("CB0000000002")).thenReturn(Optional.of(to));
 
-        Account result = service.transfer(new TransferRequest(1L, " CB0000000002 ", 200.0, " Rent "));
+        Account result = service.transfer(7L, new TransferRequest(1L, " CB0000000002 ", 200.0, " Rent "));
 
         assertThat(result.getBalance()).isEqualTo(300.0);
         assertThat(to.getBalance()).isEqualTo(300.0);
@@ -111,7 +115,7 @@ class AccountServiceTest {
         when(repository.findById(1L)).thenReturn(Optional.of(from));
         when(repository.findByAccountNumber("CB2")).thenReturn(Optional.of(to));
 
-        service.transfer(new TransferRequest(1L, "CB2", 50.0, null));
+        service.transfer(7L, new TransferRequest(1L, "CB2", 50.0, null));
 
         verify(transactions).record(new TransactionRecord(1L, 50.0, "DEBIT", "Transfer to CB2"));
         verify(kafka, times(1)).send(anyString(), anyString(), any(NotificationEvent.class));
@@ -121,7 +125,7 @@ class AccountServiceTest {
     void transferToAnUnknownNumberFails() {
         when(repository.findById(1L)).thenReturn(Optional.of(account(1, 7, 500, "CB1")));
         when(repository.findByAccountNumber("CB9")).thenReturn(Optional.empty());
-        assertThatThrownBy(() -> service.transfer(new TransferRequest(1L, "CB9", 5.0, null)))
+        assertThatThrownBy(() -> service.transfer(7L, new TransferRequest(1L, "CB9", 5.0, null)))
                 .isInstanceOf(AccountNotFoundException.class).hasMessage("No account with number CB9");
     }
 
@@ -130,7 +134,7 @@ class AccountServiceTest {
         Account a = account(1, 7, 500, "CB1");
         when(repository.findById(1L)).thenReturn(Optional.of(a));
         when(repository.findByAccountNumber("CB1")).thenReturn(Optional.of(a));
-        assertThatThrownBy(() -> service.transfer(new TransferRequest(1L, "CB1", 5.0, "")))
+        assertThatThrownBy(() -> service.transfer(7L, new TransferRequest(1L, "CB1", 5.0, "")))
                 .isInstanceOf(TransferException.class);
         verify(repository, never()).save(any());
     }
@@ -141,9 +145,21 @@ class AccountServiceTest {
         when(repository.findById(1L)).thenReturn(Optional.of(from));
         when(repository.findByAccountNumber("CB2")).thenReturn(Optional.of(account(2, 8, 0, "CB2")));
 
-        assertThatThrownBy(() -> service.transfer(new TransferRequest(1L, "CB2", 60.0, null)))
+        assertThatThrownBy(() -> service.transfer(7L, new TransferRequest(1L, "CB2", 60.0, null)))
                 .isInstanceOf(TransferException.class).hasMessage("Insufficient funds: available 50.00");
         assertThat(from.getBalance()).isEqualTo(50.0);
+        verifyNoInteractions(transactions, kafka);
+    }
+
+    @Test
+    void cannotTransferFromSomeoneElsesAccount() {
+        Account victim = account(1, 8, 500, "CB1");
+        when(repository.findById(1L)).thenReturn(Optional.of(victim));
+
+        assertThatThrownBy(() -> service.transfer(7L, new TransferRequest(1L, "CB2", 100.0, null)))
+                .isInstanceOf(AccountNotFoundException.class).hasMessage("Account 1 not found");
+        assertThat(victim.getBalance()).isEqualTo(500.0);
+        verify(repository, never()).save(any());
         verifyNoInteractions(transactions, kafka);
     }
 }

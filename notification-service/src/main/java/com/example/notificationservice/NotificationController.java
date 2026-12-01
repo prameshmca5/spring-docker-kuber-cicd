@@ -16,8 +16,19 @@ public class NotificationController {
         this.notificationRepository = notificationRepository;
     }
 
+    /**
+     * The caller's own notifications only: customerId must match X-User-Id,
+     * which the gateway sets from the verified JWT.
+     */
     @GetMapping("/{customerId}")
-    public ResponseEntity<List<Notification>> getNotifications(@PathVariable Long customerId) {
+    public ResponseEntity<List<Notification>> getNotifications(@RequestHeader(value = "X-User-Id", required = false) Long userId,
+                                                               @PathVariable Long customerId) {
+        if (userId == null) {
+            return ResponseEntity.status(401).build();
+        }
+        if (!userId.equals(customerId)) {
+            return ResponseEntity.status(403).build();
+        }
         // Find all notifications and filter by customerId (normally you'd put a finder
         // in repository, doing this for speed since repo is minimal)
         List<Notification> customerNotifications = notificationRepository.findAll()

@@ -61,6 +61,10 @@ Real data: Dashboard, Accounts (open account), Transactions (filter, CSV), Trans
 `POST /api/v1/accounts/transfer` (both balances in one DB transaction, history recorded in transaction-service via Feign before commit,
 Kafka notifications to both customers); transaction-service `GET /api/v1/transactions?accountId=1,2`, `POST`; customer-service
 `GET/POST/PUT /api/v1/customers`. The logged-in user's id (JWT `userId`) is the customer id.
+**Ownership:** the gateway verifies the JWT and forwards `X-User-Id` / `X-User-Role` (client copies are always stripped). account-service
+lists, opens and transfers from the caller's accounts only (another customer's account answers 404); transaction-service shows history
+for accounts the caller owns (asks account-service via Feign) and accepts `POST` only from inside the cluster (403 when it came through
+the gateway); notification-service returns only the caller's own notifications. Without `X-User-Id` these services answer 401.
 
 **HTTPS / certificates:** a local root CA (`~/.config/banking-e2e/ca.crt` + `ca.key`, also in Vault `secret/ci/ca`, valid 10 years, made by
 `scripts/support-services.sh`) is loaded into cert-manager as the ClusterIssuer `banking-ca` (`./scripts/certificates.sh`). Every deploy

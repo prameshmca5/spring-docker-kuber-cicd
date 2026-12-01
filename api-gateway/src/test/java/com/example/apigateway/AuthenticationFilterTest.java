@@ -11,6 +11,8 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.cloud.gateway.filter.GatewayFilter;
 import org.springframework.cloud.gateway.filter.GatewayFilterChain;
+import org.mockito.ArgumentCaptor;
+import org.springframework.web.server.ServerWebExchange;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.mock.http.server.reactive.MockServerHttpRequest;
@@ -36,7 +38,7 @@ class AuthenticationFilterTest {
     private GatewayFilterChain chain;
 
     private static String token(String secret, long ttlMs) {
-        return Jwts.builder().setSubject("alice")
+        return Jwts.builder().setSubject("alice").claim("userId", 7).claim("role", "ROLE_USER")
                 .setIssuedAt(new Date())
                 .setExpiration(new Date(System.currentTimeMillis() + ttlMs))
                 .signWith(Keys.hmacShaKeyFor(Decoders.BASE64.decode(secret)), SignatureAlgorithm.HS256)
@@ -82,7 +84,7 @@ class AuthenticationFilterTest {
         MockServerWebExchange exchange = run(MockServerHttpRequest.get("/api/v1/employees")
                 .header(HttpHeaders.AUTHORIZATION, "Bearer " + token(SECRET, 60_000)).build());
         assertThat(exchange.getResponse().getStatusCode()).isNull();
-        verify(chain).filter(exchange);
+        verify(chain).filter(any());   // a copy carrying the identity headers
     }
 
     @Test
@@ -114,9 +116,50 @@ class AuthenticationFilterTest {
         assertThat(exchange.getResponse().getStatusCode()).isEqualTo(HttpStatus.UNAUTHORIZED);
     }
 
+    private ServerWebExchange forwarded() {
+        ArgumentCaptor<ServerWebExchange> passed = ArgumentCaptor.forClass(ServerWebExchange.class);
+        verify(chain).filter(passed.capture());
+        return passed.getValue();
+    }
+
+    @Test
+    void forwardsTheVerifiedIdentityAndDropsSpoofedHeaders() {
+        run(MockServerHttpRequest.get("/api/v1/accounts")
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + token(SECRET, 60_000))
+                .header("X-User-Id", "999").header("X-User-Role", "ROLE_ADMIN").build());
+        HttpHeaders headers = forwarded().getRequest().getHeaders();
+        assertThat(headers.get("X-User-Id")).containsExactly("7");
+        assertThat(headers.get("X-User-Role")).containsExactly("ROLE_USER");
+    }
+
+    @Test
+    void openRoutesNeverCarryAnIdentity() {
+        run(MockServerHttpRequest.post("/api/v1/auth/login").header("X-User-Id", "999").header("X-User-Role", "ROLE_ADMIN").build());
+        HttpHeaders headers = forwarded().getRequest().getHeaders();
+        assertThat(headers.containsKey("X-User-Id")).isFalse();
+        assertThat(headers.containsKey("X-User-Role")).isFalse();
+    }
+
+    @Test
+    void aTokenWithoutAUserIdIs401() {
+        String noUser = Jwts.builder().setSubject("alice").setExpiration(new Date(System.currentTimeMillis() + 60_000))
+                .signWith(Keys.hmacShaKeyFor(Decoders.BASE64.decode(SECRET)), SignatureAlgorithm.HS256).compact();
+        MockServerWebExchange exchange = run(MockServerHttpRequest.get("/api/v1/accounts")
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + noUser).build());
+        assertThat(exchange.getResponse().getStatusCode()).isEqualTo(HttpStatus.UNAUTHORIZED);
+        verify(chain, never()).filter(any());
+    }
+
+    @Test
+    void anOpenWordInsideAPathNoLongerSkipsTheCheck() {
+        // Used to pass: the old check only looked for "/actuator" anywhere in the path.
+        MockServerWebExchange exchange = run(MockServerHttpRequest.get("/api/v1/accounts/actuator").build());
+        assertThat(exchange.getResponse().getStatusCode()).isEqualTo(HttpStatus.UNAUTHORIZED);
+    }
+
     @Test
     void jwtUtilValidatesDirectly() {
-        assertThatCode(() -> jwtUtil.validateToken(token(SECRET, 60_000))).doesNotThrowAnyException();
+        assertThat(jwtUtil.validateToken(token(SECRET, 60_000)).get("userId")).isEqualTo(7);
         assertThatThrownBy(() -> jwtUtil.validateToken(token(OTHER_SECRET, 60_000))).isInstanceOf(Exception.class);
     }
 }

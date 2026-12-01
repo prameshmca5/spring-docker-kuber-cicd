@@ -40,20 +40,20 @@ describe('Accounts', () => {
         await ue.type(screen.getByLabelText('Opening deposit (₹)'), '1500');
         await ue.click(screen.getAllByRole('button', { name: 'Open account' }).at(-1));
 
-        expect(open).toHaveBeenCalledWith({ customerId: 7, accountType: 'CURRENT', initialDeposit: 1500 });
+        expect(open).toHaveBeenCalledWith({ accountType: 'CURRENT', initialDeposit: 1500 });
         expect(await screen.findByText('Current account CB0000000002 is open.')).toBeInTheDocument();
         expect(get).toHaveBeenCalledTimes(2);
     });
 
     it('opens with no deposit, shows API errors, and can cancel the form', async () => {
         vi.spyOn(BankingService, 'getAccounts').mockResolvedValue(accounts);
-        const open = vi.spyOn(BankingService, 'openAccount').mockRejectedValue({ response: { data: { message: 'customerId is required' } } });
+        const open = vi.spyOn(BankingService, 'openAccount').mockRejectedValue({ response: { data: { message: 'accountType is required' } } });
         renderPage();
         const ue = userEvent.setup();
         await ue.click(await screen.findByRole('button', { name: /Open account/ }));
         await ue.click(screen.getAllByRole('button', { name: 'Open account' }).at(-1));
-        expect(open).toHaveBeenCalledWith({ customerId: 7, accountType: 'SAVINGS', initialDeposit: 0 });
-        expect(await screen.findByRole('alert')).toHaveTextContent('customerId is required');
+        expect(open).toHaveBeenCalledWith({ accountType: 'SAVINGS', initialDeposit: 0 });
+        expect(await screen.findByRole('alert')).toHaveTextContent('accountType is required');
         await ue.click(screen.getByRole('button', { name: 'Cancel' }));
         expect(screen.queryByLabelText('Account type')).not.toBeInTheDocument();
     });
