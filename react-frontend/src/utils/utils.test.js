@@ -35,7 +35,7 @@ describe('format', () => {
         const saved = globalThis.crypto.randomUUID;
         try {
             Object.defineProperty(globalThis.crypto, 'randomUUID', { value: undefined, configurable: true });
-            expect(newKey()).toMatch(/^k-\d+-/);
+            expect(newKey()).toMatch(/^k-[0-9a-f]{32}$/);
         } finally {
             Object.defineProperty(globalThis.crypto, 'randomUUID', { value: saved, configurable: true });
         }

@@ -27,10 +27,13 @@ export const errorMessage = (err, fallback = 'Something went wrong. Please try a
 // The reasons the bank gave (ApiError.details), e.g. why a transfer was blocked.
 export const errorDetails = (err) => (Array.isArray(err?.response?.data?.details) ? err.response.data.details : []);
 
-// A fresh idempotency key (crypto.randomUUID where available).
-export const newKey = () => (globalThis.crypto?.randomUUID
-    ? globalThis.crypto.randomUUID()
-    : `k-${Date.now()}-${Math.random().toString(36).slice(2)}`);
+// A fresh idempotency key: crypto.randomUUID, or 16 random bytes from the
+// secure generator on browsers without it (never Math.random).
+export const newKey = () => {
+    if (globalThis.crypto?.randomUUID) return globalThis.crypto.randomUUID();
+    const bytes = globalThis.crypto.getRandomValues(new Uint8Array(16));
+    return `k-${Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('')}`;
+};
 
 export const greeting = (date = new Date()) => {
     const h = date.getHours();
