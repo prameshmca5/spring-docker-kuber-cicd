@@ -14,11 +14,10 @@
 //
 //   1 Checkout → 2 Detect changes → 3 Maven build + tests → 4 Build + push
 //   images → 5 Sign images → 6 Deploy SIT → 7 Smoke test SIT → 8 Clean up
-//   old images → 9 Deploy OAT → 10 Smoke test OAT
+//   old images
 //
-// OAT is skipped by default (every polled build is SIT only). "Build with
-// Parameters" → tick DEPLOY_OAT to deploy to OAT right after SIT, with no
-// approval prompt.
+// This is the SIT level. OAT is a separate job, banking-oat (Jenkinsfile.oat),
+// started by hand: it promotes exactly the images SIT runs, without rebuilding.
 //
 // Stages with nothing to do are skipped (grey), e.g. Maven for the frontend,
 // or everything when a push only touched files outside the job's components.
@@ -37,9 +36,7 @@
 // three jobs, so only one deploy per environment runs at a time. Within a job,
 // milestones make the newest build win; a deploy that started is never stopped.
 //
-// Stages 1-8 run in one workspace ("Build and SIT"), 9-10 in another ("OAT").
-// OAT later: Build with Parameters → COMPONENTS (e.g. all) + DEPLOY_OAT.
-// Roll back: run the playbook with an older tag (while its images are kept).
+// Roll back SIT: run the playbook with an older tag (while its images are kept).
 
 List backendComponents() {
   return ['discovery-server', 'api-gateway', 'account-service', 'customer-service',
@@ -97,8 +94,8 @@ boolean has(String name) {
 
 def deploy(String envName, String tagArgs) {
   loadPlan()
-  // The OAT stages get a fresh workspace after the approval wait; the
-  // build's own commit is checked out again (scm is pinned to it).
+  // Safety net for a fresh workspace: check out the build's own commit
+  // (scm is pinned to it).
   if (!fileExists('ansible/deploy.yml')) { checkout scm }
   dir('ansible') {
     sh "ansible-playbook deploy.yml -e env=${envName} -e tag=${env.IMAGE_TAG} -e components=${env.DEPLOY_COMPONENTS} ${tagArgs}"
@@ -106,9 +103,7 @@ def deploy(String envName, String tagArgs) {
 }
 
 pipeline {
-  // No agent for the whole run: stages 1-8 and 10-11 each take one
-  // workspace, and the OAT approval in between holds no executor or
-  // workspace (otherwise waiting builds block polling and other builds).
+  // The stages run inside "Build and SIT" (one workspace, one executor).
   agent none
 
   options {
@@ -121,8 +116,6 @@ pipeline {
   parameters {
     string(name: 'COMPONENTS', defaultValue: '', trim: true,
            description: 'Blank: what changed since the last successful build. "all": every component of this job. Or a comma list, e.g. api-gateway,payment-service.')
-    booleanParam(name: 'DEPLOY_OAT', defaultValue: false,
-                 description: 'Also deploy these components to OAT after SIT passes (no approval prompt). Off: SIT only. To promote what is already in SIT, set COMPONENTS too (e.g. all).')
   }
 
   triggers {
@@ -266,7 +259,7 @@ MAVEN_MODULES=${env.MAVEN_MODULES}
     stage('8 Clean up old images') {
       when { expression { has('IMAGE_COMPONENTS') } }
       steps {
-        // A cleanup problem marks the stage unstable (yellow) but doesn't block OAT.
+        // A cleanup problem marks the stage unstable (yellow) but doesn't fail the build.
         catchError(buildResult: 'SUCCESS', stageResult: 'UNSTABLE') {
           lock('registry') {
             sh 'KEEP=2 ./scripts/cleanup-images.sh'
@@ -278,37 +271,5 @@ MAVEN_MODULES=${env.MAVEN_MODULES}
     }
    }
 
-   // OAT only when the build was started with DEPLOY_OAT ticked; then it
-   // deploys right away, no approval prompt. Default (and every polled
-   // build): skipped.
-   stage('OAT') {
-    when {
-      beforeAgent true
-      expression { params.DEPLOY_OAT == true && has('DEPLOY_COMPONENTS') }
-    }
-    agent any
-    stages {
-    stage('9 Deploy OAT') {
-      steps {
-        lock(resource: 'deploy-oat', inversePrecedence: true) {
-          milestone(3)
-          deploy('oat', '--skip-tags smoke')
-        }
-        script {
-          currentBuild.description = "${env.DEPLOY_COMPONENTS.replace(',', ', ')} → SIT + OAT (http://oat.banking.localhost)"
-        }
-      }
-    }
-
-    stage('10 Smoke test OAT') {
-      steps {
-        lock(resource: 'deploy-oat', inversePrecedence: true) {
-          milestone(4)
-          deploy('oat', '--tags smoke')
-        }
-      }
-    }
-    }
-   }
   }
 }

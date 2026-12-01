@@ -45,7 +45,7 @@ The runner must live on the Mac: GitHub's cloud runners cannot reach a cluster o
 | What | Where |
 |---|---|
 | Website | http://sit.banking.localhost, http://oat.banking.localhost (register, then log in) |
-| Pipelines, test results | http://localhost:9090 → `banking-backend`, `banking-frontend`, `banking-infra` (log in with your Jenkins user) |
+| Pipelines, test results | http://localhost:9090 → SIT: `banking-backend`, `banking-frontend`, `banking-infra`; OAT: `banking-oat` (log in with your Jenkins user) |
 | SonarQube / Vault | http://localhost:9000 / http://localhost:8200/ui (token `root`) |
 | Cluster | `k9s -n sit`, `minikube dashboard`, `kubectl get pods -n sit` |
 
@@ -256,23 +256,25 @@ Start with steps 2, 6 and 8 only, then add the scanners one at a time. Set each 
 >   deploys all of its components. **Build with Parameters → `COMPONENTS`**: `all`, or a list like `api-gateway,payment-service`.
 >   Pipeline, Ansible or docs-only changes start no job: run one by hand to apply them. The old all-in-one job `banking-cicd` is disabled.
 > - **Pipeline:** 1 Checkout → 2 Detect changes → 3 Maven build + tests (`-pl <changed modules> -am`) → 4 Build + push images (only those)
->   → 5 Sign → 6 Deploy SIT → 7 Smoke test SIT → 8 Clean up old images → 9 Deploy OAT → 10 Smoke test OAT.
+>   → 5 Sign → 6 Deploy SIT → 7 Smoke test SIT → 8 Clean up old images.
 >   Stages with nothing to do show as skipped. Deploys run `ansible/deploy.yml -e components=...`: only those Helm releases change, and the
 >   rest keep their image. A component missing from the environment (e.g. an empty OAT) is added too, with the version SIT runs. The smoke
 >   test always checks the whole environment.
 > - **What runs where:** the ConfigMap `release-record` in each namespace, one entry per component, `<tag> <digest>`:
 >   `kubectl get cm release-record -n sit -o yaml`. The build name shows the commit, the description the components.
 > - **Trigger:** Jenkins polls GitHub every 2 minutes, because GitHub can't reach this Mac for webhooks.
-> - **OAT is opt-in (update 2026-12-01):** every build deploys to SIT only; the OAT stages are skipped, with no prompt. To deploy OAT,
->   **Build with Parameters** → tick `DEPLOY_OAT` (and set `COMPONENTS`, e.g. `all`, to promote what SIT has): OAT is deployed right
->   after SIT passes, without asking.
+> - **Two levels: SIT and OAT (update 2026-12-01).** The three jobs above are the **SIT level**: every push builds and deploys the
+>   changed components to SIT, nothing else. The **OAT level** is a separate job, **`banking-oat`** (`Jenkinsfile.oat`), started by hand
+>   only (no polling, no approval prompt): **Build with Parameters** → `COMPONENTS` = `all` (default) or a list → it deploys to OAT exactly
+>   the image each component runs in SIT (tag and digest from SIT's `release-record`, signatures verified again), then smoke-tests OAT.
+>   It never rebuilds, so OAT gets the same bytes SIT tested. Stages: 1 Checkout → 2 What SIT runs → 3 Deploy OAT → 4 Smoke test OAT.
 > - **Where to look:** each job's **Stage View** (one column per stage, one row per build, with times); a build's **Pipeline Overview**
 >   (stage graph, with each step's log); **Test Result**; **Artifacts** → `images.txt` (the signed digests).
 > - **Concurrency:** the `deploy-sit`, `deploy-oat` and `registry` locks are shared by all jobs, so one deploy per environment at a time.
 >   Within a job, milestones make the newest build win: an older build still waiting for its turn is aborted once a newer
 >   one passes the same point. A deploy that has started is never interrupted.
 > - **Roll back:** run `ansible-playbook deploy.yml -e env=<env> -e tag=<older tag> -e components=<list>` while that image is still kept
->   (the newest 2 distinct images of each service are). Stages 1–8 share one workspace, 9–10 take another.
+>   (the newest 2 distinct images of each service are).
 
 ### Phase 8 (optional): Extras
 

@@ -41,9 +41,11 @@
         that:
           - env is defined and env in allowed_envs
           - requested | difference(all_components) | length == 0
-          - (requested | reject('equalto', 'infra') | list | length == 0) or (tag is defined and (tag | string | length) > 0)
+          - (promote | default(false) | bool) or (requested | reject('equalto', 'infra') | list | length == 0) or (tag is defined and (tag | string | length) > 0)
+          - not (promote | default(false) | bool) or env != 'sit'
         fail_msg: >-
           Usage: ansible-playbook deploy.yml -e env=sit|oat -e tag=<image tag> [-e components=a,b]
+          or, to copy what SIT runs: -e env=oat -e promote=true [-e components=a,b]
           (components: {{ all_components | join(', ') }})
         quiet: true
       tags: [always]
@@ -57,7 +59,8 @@
       check_mode: false   # read-only; needed for --check previews
 
     # Missing components (fresh environment) are filled in with what SIT runs
-    # when deploying OAT (promote, never something unapproved), else "latest".
+    # when deploying OAT, else "latest". With -e promote=true every requested
+    # component also takes SIT's version (the OAT pipeline: no rebuild).
     - name: Release record of sit (source for missing components in oat)
       kubernetes.core.k8s_info:
         kind: ConfigMap
@@ -72,7 +75,7 @@
         comp_tag: >-
           {%- set t = {} -%}
           {%- for c in all_components -%}
-          {%-   set _ = t.update({c: (tag | default('latest')) if c in requested else sit_tags.get(c, 'latest')}) -%}
+          {%-   set _ = t.update({c: (tag | default('latest')) if (c in requested and not (promote | default(false) | bool)) else sit_tags.get(c, 'latest')}) -%}
           {%- endfor -%}
           {{ t }}
       vars:

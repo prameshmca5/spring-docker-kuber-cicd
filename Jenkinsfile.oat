@@ -1,0 +1,78 @@
+// OAT level: promote what SIT runs to OAT. Jenkins job "banking-oat"
+// (http://localhost:9090), started by hand only: no polling, no approval
+// prompt. The SIT-level jobs (banking-backend / -frontend / -infra, the
+// Jenkinsfile) build and deploy SIT on every push; this job never builds.
+//
+//   1 Checkout → 2 What SIT runs → 3 Deploy OAT → 4 Smoke test OAT
+//
+// Each component gets exactly the image SIT runs: its tag and digest come from
+// the ConfigMap release-record in sit, and the playbook verifies every cosign
+// signature before touching OAT. Components OAT doesn't have yet are added
+// too, so the first run builds the whole environment.
+//
+// Build with Parameters → COMPONENTS: "all" (default), or a list such as
+// "api-gateway,react-frontend" (also "infra" for MySQL/Postgres/Kafka).
+
+pipeline {
+  agent any
+
+  options {
+    timestamps()
+    skipDefaultCheckout()
+    disableConcurrentBuilds()
+    buildDiscarder(logRotator(numToKeepStr: '30'))
+  }
+
+  parameters {
+    string(name: 'COMPONENTS', defaultValue: 'all', trim: true,
+           description: '"all", or a comma list: infra, discovery-server, api-gateway, account-service, customer-service, transaction-service, notification-service, payment-service, common-service, employee-service, auth-service, react-frontend')
+  }
+
+  environment {
+    PATH = "/opt/homebrew/bin:/usr/local/bin:${env.PATH}"
+  }
+
+  stages {
+    stage('1 Checkout') {
+      steps {
+        checkout scm
+      }
+    }
+
+    stage('2 What SIT runs') {
+      steps {
+        script {
+          env.PROMOTE = (params.COMPONENTS ?: 'all').replaceAll(/\s/, '')
+          def record = sh(returnStdout: true, script: '''
+            json=$(kubectl get configmap release-record -n sit -o json) \
+              || { echo "sit has no release-record: deploy SIT first" >&2; exit 1; }
+            echo "$json" | jq -r '.data | to_entries[] | "\\(.key)  \\(.value | split(" ")[0])"'
+          ''').trim()
+          echo "SIT runs (component  tag):\n${record}"
+          currentBuild.displayName = "#${env.BUILD_NUMBER} ${env.PROMOTE}"
+          currentBuild.description = "Promote ${env.PROMOTE.replace(',', ', ')} from SIT to OAT (http://oat.banking.localhost)"
+        }
+      }
+    }
+
+    stage('3 Deploy OAT') {
+      steps {
+        lock(resource: 'deploy-oat') {
+          dir('ansible') {
+            sh 'ansible-playbook deploy.yml -e env=oat -e promote=true -e components="$PROMOTE" --skip-tags smoke'
+          }
+        }
+      }
+    }
+
+    stage('4 Smoke test OAT') {
+      steps {
+        lock(resource: 'deploy-oat') {
+          dir('ansible') {
+            sh 'ansible-playbook deploy.yml -e env=oat -e promote=true -e components="$PROMOTE" --tags smoke'
+          }
+        }
+      }
+    }
+  }
+}

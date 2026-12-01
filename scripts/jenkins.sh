@@ -1,8 +1,8 @@
 #!/bin/bash
 # Set up (or repair) the local Jenkins that runs the CI/CD pipeline (Jenkinsfile).
 #
-#   http://localhost:9090   jobs banking-backend, banking-frontend, banking-infra
-#                           (log in with your Jenkins user)
+#   http://localhost:9090   SIT level: banking-backend, banking-frontend, banking-infra
+#                           OAT level: banking-oat   (log in with your Jenkins user)
 #
 # - Jenkins LTS from Homebrew, run as a launchd agent (local.jenkins) on
 #   127.0.0.1:9090 with JENKINS_HOME=~/.jenkins, so existing users, jobs and
@@ -14,8 +14,8 @@
 #   they need newer versions of plugins that are already there.
 # - Creates the three jobs from jenkins/job.xml.tmpl if missing, each reacting
 #   only to its own folders, and disables the old all-in-one job banking-cicd
-#   (its history stays). 4 executors: each job can hold one while it waits
-#   for OAT approval, and one more keeps working.
+#   (its history stays). Creates the manual OAT job banking-oat
+#   (jenkins/oat-job.xml). 4 executors, so the jobs can run side by side.
 #
 # Safe to re-run. Stop:  launchctl bootout gui/$(id -u)/local.jenkins
 set -euo pipefail
@@ -89,6 +89,13 @@ sys.stdout.write(t.replace('@GROUP@', os.environ['GROUP']).replace('@REGIONS@', 
 PY
 done
 
+# OAT level: one manual job that promotes what SIT runs (jenkins/oat-job.xml).
+if [ ! -f "$JENKINS_HOME/jobs/banking-oat/config.xml" ]; then
+  echo "=> Creating job banking-oat"
+  mkdir -p "$JENKINS_HOME/jobs/banking-oat"
+  cp "$REPO_DIR/jenkins/oat-job.xml" "$JENKINS_HOME/jobs/banking-oat/config.xml"
+fi
+
 old="$JENKINS_HOME/jobs/banking-cicd/config.xml"
 if [ -f "$old" ] && grep -q '<disabled>false</disabled>' "$old"; then
   echo "=> Disabling the old job banking-cicd (history kept)"
@@ -157,4 +164,4 @@ for _ in $(seq 1 120); do
 done
 echo "   /login → HTTP $code"
 grep -E 'Jenkins is fully up|SEVERE' "$JENKINS_HOME/logs/launchd.log" | tail -5 || true
-echo "Ready.  http://localhost:$PORT/   jobs banking-backend, banking-frontend, banking-infra"
+echo "Ready.  http://localhost:$PORT/   SIT: banking-backend, banking-frontend, banking-infra   OAT: banking-oat"
