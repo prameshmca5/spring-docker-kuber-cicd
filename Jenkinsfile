@@ -14,7 +14,11 @@
 //
 //   1 Checkout → 2 Detect changes → 3 Maven build + tests → 4 Build + push
 //   images → 5 Sign images → 6 Deploy SIT → 7 Smoke test SIT → 8 Clean up
-//   old images → 9 Approve OAT (waits for you) → 10 Deploy OAT → 11 Smoke test OAT
+//   old images → 9 Deploy OAT → 10 Smoke test OAT
+//
+// OAT is skipped by default (every polled build is SIT only). "Build with
+// Parameters" → tick DEPLOY_OAT to deploy to OAT right after SIT, with no
+// approval prompt.
 //
 // Stages with nothing to do are skipped (grey), e.g. Maven for the frontend,
 // or everything when a push only touched files outside the job's components.
@@ -33,11 +37,9 @@
 // three jobs, so only one deploy per environment runs at a time. Within a job,
 // milestones make the newest build win; a deploy that started is never stopped.
 //
-// Stages 1-8 run in one workspace ("Build and SIT"), 10-11 in another ("OAT");
-// the approval between them holds no executor.
-// OAT later: if stage 9 was aborted, open that build → "Restart from Stage" →
-// 9 Approve OAT. Roll back: restart an older build from "9 Approve OAT"
-// (while its images are still kept), or run the playbook with its tag.
+// Stages 1-8 run in one workspace ("Build and SIT"), 9-10 in another ("OAT").
+// OAT later: Build with Parameters → COMPONENTS (e.g. all) + DEPLOY_OAT.
+// Roll back: run the playbook with an older tag (while its images are kept).
 
 List backendComponents() {
   return ['discovery-server', 'api-gateway', 'account-service', 'customer-service',
@@ -119,6 +121,8 @@ pipeline {
   parameters {
     string(name: 'COMPONENTS', defaultValue: '', trim: true,
            description: 'Blank: what changed since the last successful build. "all": every component of this job. Or a comma list, e.g. api-gateway,payment-service.')
+    booleanParam(name: 'DEPLOY_OAT', defaultValue: false,
+                 description: 'Also deploy these components to OAT after SIT passes (no approval prompt). Off: SIT only. To promote what is already in SIT, set COMPONENTS too (e.g. all).')
   }
 
   triggers {
@@ -274,28 +278,20 @@ MAVEN_MODULES=${env.MAVEN_MODULES}
     }
    }
 
-    stage('9 Approve OAT') {
-      when { expression { has('DEPLOY_COMPONENTS') } }
-      steps {
-        timeout(time: 7, unit: 'DAYS') {
-          input message: "Deploy ${env.DEPLOY_COMPONENTS} (${env.IMAGE_TAG}) to OAT?", ok: 'Deploy to OAT'
-        }
-        // Approving this build aborts older builds of this job still waiting here.
-        milestone(3)
-      }
-    }
-
+   // OAT only when the build was started with DEPLOY_OAT ticked; then it
+   // deploys right away, no approval prompt. Default (and every polled
+   // build): skipped.
    stage('OAT') {
     when {
       beforeAgent true
-      expression { has('DEPLOY_COMPONENTS') }
+      expression { params.DEPLOY_OAT == true && has('DEPLOY_COMPONENTS') }
     }
     agent any
     stages {
-    stage('10 Deploy OAT') {
+    stage('9 Deploy OAT') {
       steps {
         lock(resource: 'deploy-oat', inversePrecedence: true) {
-          milestone(4)
+          milestone(3)
           deploy('oat', '--skip-tags smoke')
         }
         script {
@@ -304,10 +300,10 @@ MAVEN_MODULES=${env.MAVEN_MODULES}
       }
     }
 
-    stage('11 Smoke test OAT') {
+    stage('10 Smoke test OAT') {
       steps {
         lock(resource: 'deploy-oat', inversePrecedence: true) {
-          milestone(5)
+          milestone(4)
           deploy('oat', '--tags smoke')
         }
       }

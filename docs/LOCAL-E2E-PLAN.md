@@ -45,7 +45,7 @@ The runner must live on the Mac: GitHub's cloud runners cannot reach a cluster o
 | What | Where |
 |---|---|
 | Website | http://sit.banking.localhost, http://oat.banking.localhost (register, then log in) |
-| Pipelines, approvals, test results | http://localhost:9090 → `banking-backend`, `banking-frontend`, `banking-infra` (log in with your Jenkins user) |
+| Pipelines, test results | http://localhost:9090 → `banking-backend`, `banking-frontend`, `banking-infra` (log in with your Jenkins user) |
 | SonarQube / Vault | http://localhost:9000 / http://localhost:8200/ui (token `root`) |
 | Cluster | `k9s -n sit`, `minikube dashboard`, `kubectl get pods -n sit` |
 
@@ -256,24 +256,23 @@ Start with steps 2, 6 and 8 only, then add the scanners one at a time. Set each 
 >   deploys all of its components. **Build with Parameters → `COMPONENTS`**: `all`, or a list like `api-gateway,payment-service`.
 >   Pipeline, Ansible or docs-only changes start no job: run one by hand to apply them. The old all-in-one job `banking-cicd` is disabled.
 > - **Pipeline:** 1 Checkout → 2 Detect changes → 3 Maven build + tests (`-pl <changed modules> -am`) → 4 Build + push images (only those)
->   → 5 Sign → 6 Deploy SIT → 7 Smoke test SIT → 8 Clean up old images → 9 Approve OAT → 10 Deploy OAT → 11 Smoke test OAT.
+>   → 5 Sign → 6 Deploy SIT → 7 Smoke test SIT → 8 Clean up old images → 9 Deploy OAT → 10 Smoke test OAT.
 >   Stages with nothing to do show as skipped. Deploys run `ansible/deploy.yml -e components=...`: only those Helm releases change, and the
 >   rest keep their image. A component missing from the environment (e.g. an empty OAT) is added too, with the version SIT runs. The smoke
 >   test always checks the whole environment.
 > - **What runs where:** the ConfigMap `release-record` in each namespace, one entry per component, `<tag> <digest>`:
 >   `kubectl get cm release-record -n sit -o yaml`. The build name shows the commit, the description the components.
 > - **Trigger:** Jenkins polls GitHub every 2 minutes, because GitHub can't reach this Mac for webhooks.
-> - **Approve OAT:** open the build → stage 9 → **Deploy to OAT** (or Abort). It waits up to 7 days.
+> - **OAT is opt-in (update 2026-12-01):** every build deploys to SIT only; the OAT stages are skipped, with no prompt. To deploy OAT,
+>   **Build with Parameters** → tick `DEPLOY_OAT` (and set `COMPONENTS`, e.g. `all`, to promote what SIT has): OAT is deployed right
+>   after SIT passes, without asking.
 > - **Where to look:** each job's **Stage View** (one column per stage, one row per build, with times); a build's **Pipeline Overview**
 >   (stage graph, with each step's log); **Test Result**; **Artifacts** → `images.txt` (the signed digests).
 > - **Concurrency:** the `deploy-sit`, `deploy-oat` and `registry` locks are shared by all jobs, so one deploy per environment at a time.
->   Within a job, milestones make the newest build win: an older build still waiting for its turn, or for approval, is aborted once a newer
+>   Within a job, milestones make the newest build win: an older build still waiting for its turn is aborted once a newer
 >   one passes the same point. A deploy that has started is never interrupted.
-> - **No executor while waiting:** stages 1–8 run in one workspace ("Build and SIT"), 10–11 in another ("OAT"), and the approval between them
->   holds no executor or workspace. Otherwise waiting builds block polling (the folder filter needs the workspace) and every other build.
-> - **OAT later / roll back:** on an aborted or older build, **Restart from Stage** → `9 Approve OAT` reuses that build's
->   commit, components and signed images without rebuilding (the plan is kept with `preserveStashes`). Restarting from stage 10 would skip
->   the approval. Only the newest 2 distinct images of each service are kept. Or run the playbook with the build's tag and components.
+> - **Roll back:** run `ansible-playbook deploy.yml -e env=<env> -e tag=<older tag> -e components=<list>` while that image is still kept
+>   (the newest 2 distinct images of each service are). Stages 1–8 share one workspace, 9–10 take another.
 
 ### Phase 8 (optional): Extras
 
