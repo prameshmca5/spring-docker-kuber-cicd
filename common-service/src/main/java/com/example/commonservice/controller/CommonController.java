@@ -1,5 +1,6 @@
 package com.example.commonservice.controller;
 
+import com.example.commonservice.dto.CreateCountryRequest;
 import com.example.commonservice.entity.*;
 import com.example.commonservice.repository.*;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -52,7 +53,7 @@ public class CommonController {
     }
 
     @PostMapping("/countries")
-    public Country createCountry(@RequestBody Country country) {
-        return countryRepository.save(country);
+    public Country createCountry(@RequestBody CreateCountryRequest request) {
+        return countryRepository.save(request.toEntity());
     }
 }

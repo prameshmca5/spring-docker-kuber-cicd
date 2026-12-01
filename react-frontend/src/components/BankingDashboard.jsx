@@ -24,8 +24,9 @@ const BankingDashboard = () => {
             }
         };
 
-        // Fetch immediately on mount and then every 15 seconds
-        fetchNotifications();
+        // Fetch immediately on mount and then every 15 seconds. fetchNotifications
+        // handles its own errors, so the promise is deliberately not awaited.
+        void fetchNotifications();
         const intervalId = setInterval(fetchNotifications, 15000);
 
         return () => clearInterval(intervalId);
@@ -33,7 +34,7 @@ const BankingDashboard = () => {
 
     const confirmLogout = () => {
         logout();
-        navigate('/login');
+        void navigate('/login');
     };
 
     return (

@@ -34,3 +34,7 @@ build/
 
 ### Build artifacts ###
 *.jar
+
+# SonarQube scanner working folders (scripts/sonar-scan.sh)
+.sonar/
+.scannerwork/

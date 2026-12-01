@@ -23,14 +23,16 @@ const EmployeeDashboard = () => {
     };
 
     useEffect(() => {
-        fetchEmployees();
+        // fetchEmployees handles its own errors (sets `error`), so the promise
+        // is deliberately not awaited inside the effect.
+        void fetchEmployees();
     }, []);
 
     const handleDelete = async (id) => {
         if (window.confirm("Are you sure you want to delete this employee?")) {
             try {
                 await EmployeeService.deleteEmployee(id);
-                fetchEmployees(); // refresh list
+                await fetchEmployees(); // refresh list
             } catch (err) {
                 console.error("Error deleting employee:", err);
                 alert("Failed to delete employee.");

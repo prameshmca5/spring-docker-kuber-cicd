@@ -15,7 +15,7 @@ const Login = () => {
         try {
             const success = await login(username, password);
             if (success) {
-                navigate('/dashboard');
+                void navigate('/dashboard');
             } else {
                 setError('Invalid username or password');
             }

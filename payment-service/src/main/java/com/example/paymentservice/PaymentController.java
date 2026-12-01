@@ -11,7 +11,6 @@ import java.util.List;
 
 @RestController
 @RequestMapping("/api/v1/payments")
-@CrossOrigin(origins = "*")
 public class PaymentController {
 
     private static final Logger log = LoggerFactory.getLogger(PaymentController.class);
@@ -50,9 +49,9 @@ public class PaymentController {
     }
 
     @PostMapping
-    public ResponseEntity<Payment> create(@RequestBody Payment p) {
+    public ResponseEntity<Payment> create(@RequestBody CreatePaymentRequest request) {
         log.info("POST /api/v1/payments - Creating new payment");
-        Payment saved = repository.save(p);
+        Payment saved = repository.save(request.toEntity());
         log.info("Payment created with ID: {}", saved.getId());
 
         // Publish async notification event
