@@ -124,10 +124,10 @@ pipeline {
 
   environment {
     // Jenkins runs as a launchd agent; make the Homebrew and Docker tools visible.
-    // PATH+EXTRA prepends to the node's PATH. (PATH = "...:${env.PATH}" broke
-    // with "agent none": env.PATH is empty before a node is assigned, so
-    // /bin was lost and every sh step failed with "sh: command not found".)
-    PATH+EXTRA = "/opt/homebrew/bin:/usr/local/bin"
+    // Full PATH, written out: "...:${env.PATH}" is empty before a node is
+    // assigned (agent none), which dropped /bin ("sh: command not found"), and
+    // PATH+EXTRA isn't allowed in a declarative environment block.
+    PATH = "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
     // Without a VAULT_TOKEN the playbook and sign-images.sh use the Vault dev
     // token / ~/.config/banking-e2e on this Mac.
   }
