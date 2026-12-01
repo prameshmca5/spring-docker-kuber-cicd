@@ -55,6 +55,8 @@ ingress_controller_host: ingress-nginx-controller.ingress-nginx.svc.cluster.loca
 # cert-manager renews it renew_before expiry. Smoke tests (and the daily
 # banking-cert-check job) fail when fewer than cert_min_days remain.
 cert_issuer: banking-ca
+# Ingress controller class for the website and /api/ (nginx; kong once Kong is the edge gateway).
+ingress_class: nginx
 tls_secret: banking-tls
 cert_duration: 2160h       # 90 days
 cert_renew_before: 720h    # renewed 30 days before expiry (at day 60)

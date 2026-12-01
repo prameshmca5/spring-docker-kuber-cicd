@@ -58,6 +58,13 @@ The runner must live on the Mac: GitHub's cloud runners cannot reach a cluster o
 minikube ingress controller, which picks the environment's frontend by host name. The frontend's nginx serves the React app and proxies
 `/api/` to that environment's api-gateway.
 
+**Namespaces and the API entry point:** the website runs in its own namespace, `<env>-web` (`sit-web`, `oat-web`); the backend
+(gateway, services, databases, Kafka) in `<env>`. One host, two Ingresses merged by the controller: `https://<env>.banking.localhost/`
+→ the website's nginx in `<env>-web` (static files only, no proxy), and `/api/` → the api-gateway in `<env>` (Ingress `api`). Each
+namespace has its own `banking-tls` certificate for the host. The deploy moves an existing website release from `<env>` to `<env>-web`
+on its first run (old release removed first: the controller refuses two Ingresses for the same host and path). Ingress class:
+`ingress_class` in `group_vars/all.yml`.
+
 **Local development against SIT:** `./scripts/dev-connect.sh sit` (leave it running) forwards SIT's MySQL to `localhost:13306`,
 Postgres to `localhost:15432`, Kafka to `localhost:9092` and every service to `localhost:180xx`, and writes git-ignored
 `.env.local/<service>.env` with the database URL and credentials from Vault. VS Code's launch configurations ("Local: <service> (SIT

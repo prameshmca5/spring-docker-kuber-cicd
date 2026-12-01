@@ -17,6 +17,9 @@
     - group_vars/all.yml
   vars:
     ns: "{{ env }}"
+    # The website runs in its own namespace (<env>-web); the ingress sends
+    # /api/ straight to the backend's api-gateway in <env>.
+    web_ns: "{{ env }}-web"
     # Components: "infra" (env-infra chart) and one per image, named like the
     # Maven module / build-images.sh argument. -e components=a,b deploys only
     # those (default: all). Components not yet installed in the namespace are
@@ -51,12 +54,22 @@
       tags: [always]
 
     # ── 0. What to deploy, and which image tag for each component ──
-    - name: Releases already in {{ ns }}
+    - name: Releases already in {{ ns }} and {{ web_ns }}
       ansible.builtin.command:
-        argv: [helm, list, -n, "{{ ns }}", -q, --max, "0"]
-      register: installed
+        argv: [helm, list, -n, "{{ item }}", -q, --max, "0"]
+      loop: ["{{ ns }}", "{{ web_ns }}"]
+      register: helm_releases
       changed_when: false
       check_mode: false   # read-only; needed for --check previews
+
+    # The website counts as installed only in its own namespace, so a copy
+    # still in <env> (before the move) is reinstalled in <env>-web and the old
+    # one removed (task "Old website release in <env>").
+    - name: Installed releases
+      ansible.builtin.set_fact:
+        installed_releases: "{{ (helm_releases.results[0].stdout_lines | reject('equalto', frontend.release) | list)
+                                + helm_releases.results[1].stdout_lines }}"
+        old_frontend_in_ns: "{{ frontend.release in helm_releases.results[0].stdout_lines }}"
 
     # Missing components (fresh environment) are filled in with what SIT runs
     # when deploying OAT, else "latest". With -e promote=true every requested
@@ -81,7 +94,7 @@
       vars:
         missing: >-
           {{ all_components | zip(all_components | map('extract', release_of))
-             | rejectattr('1', 'in', installed.stdout_lines) | map(attribute='0') | list }}
+             | rejectattr('1', 'in', installed_releases) | map(attribute='0') | list }}
         sit_tags: >-
           {%- set t = {} -%}
           {%- if env != 'sit' and (sit_record.resources | default([]) | length) > 0 -%}
@@ -172,11 +185,12 @@
           admin_password (./scripts/support-services.sh seeds both)
         quiet: true
 
-    - name: Namespace {{ ns }}
+    - name: Namespaces {{ ns }} (backend) and {{ web_ns }} (website)
       kubernetes.core.k8s:
         api_version: v1
         kind: Namespace
-        name: "{{ ns }}"
+        name: "{{ item }}"
+      loop: ["{{ ns }}", "{{ web_ns }}"]
 
     - name: Database root credentials
       kubernetes.core.k8s:
@@ -224,12 +238,15 @@
 
     # ── TLS certificate for the website (cert-manager, local CA) ──
     # Always ensured, whichever components deploy; renewal is cert-manager's.
-    - name: Certificate {{ tls_secret }} for {{ web_host }}
+    # One per namespace: each Ingress (website in <env>-web, /api/ in <env>)
+    # needs the secret in its own namespace.
+    - name: Certificate {{ tls_secret }} for {{ web_host }} ({{ ns }} and {{ web_ns }})
+      loop: ["{{ ns }}", "{{ web_ns }}"]
       kubernetes.core.k8s:
         definition:
           apiVersion: cert-manager.io/v1
           kind: Certificate
-          metadata: {name: "{{ tls_secret }}", namespace: "{{ ns }}"}
+          metadata: {name: "{{ tls_secret }}", namespace: "{{ item }}"}
           spec:
             secretName: "{{ tls_secret }}"
             commonName: "{{ web_host }}"
@@ -310,17 +327,50 @@
         timeout: "{{ wait_timeout }}s"
       when: "'auth-service' in deploy_set"
 
-    - name: frontend
+    # The public entry for the API: https://<env>.banking.localhost/api/ goes
+    # straight to the api-gateway in <env> (the website's namespace only
+    # serves the page). Same host as the website's Ingress: the controller
+    # merges both by path.
+    - name: Ingress /api/ → api-gateway ({{ ns }})
+      kubernetes.core.k8s:
+        definition:
+          apiVersion: networking.k8s.io/v1
+          kind: Ingress
+          metadata:
+            name: api
+            namespace: "{{ ns }}"
+          spec:
+            ingressClassName: "{{ ingress_class }}"
+            tls: [{secretName: "{{ tls_secret }}", hosts: ["{{ web_host }}"]}]
+            rules:
+              - host: "{{ web_host }}"
+                http:
+                  paths:
+                    - path: /api/
+                      pathType: Prefix
+                      backend: {service: {name: api-gateway, port: {number: 8080}}}
+
+    # First: the controller refuses a second Ingress for the same host and
+    # path, so the old website (in <env>) goes before the new one is installed.
+    - name: Old website release in {{ ns }} (moved to {{ web_ns }})
+      kubernetes.core.helm:
+        name: "{{ frontend.release }}"
+        release_namespace: "{{ ns }}"
+        state: absent
+        wait: true
+      when: old_frontend_in_ns | bool and 'react-frontend' in deploy_set
+
+    - name: frontend (namespace {{ web_ns }})
       kubernetes.core.helm:
         name: "{{ frontend.release }}"
         chart_ref: "{{ charts }}/{{ frontend.chart }}"
-        release_namespace: "{{ ns }}"
+        release_namespace: "{{ web_ns }}"
         values:
           image: {tag: "{{ comp_tag['react-frontend'] }}", digest: "{{ digests[frontend.image] }}"}
           chartFingerprint: "{{ chart_fp['springbootapp-frontend'] }}"
           ingress:
             enabled: true
-            className: nginx
+            className: "{{ ingress_class }}"
             hosts: [{host: "{{ web_host }}", paths: [{path: /, pathType: Prefix}]}]
             # HTTPS with the cert-manager certificate; ingress-nginx then
             # redirects http:// to https:// (308).
@@ -344,17 +394,21 @@
                           | zip(images | map('extract', digests)) | map('join', ' '))) }}
       when: images | length > 0
 
-    # ── 5. Final check: every Deployment in the namespace rolled out ──
-    - name: List Deployments in {{ ns }}
+    # ── 5. Final check: every Deployment in both namespaces rolled out ──
+    - name: List Deployments in {{ ns }} and {{ web_ns }}
       kubernetes.core.k8s_info:
         kind: Deployment
-        namespace: "{{ ns }}"
+        namespace: "{{ item }}"
+      loop: ["{{ ns }}", "{{ web_ns }}"]
       register: deployments
 
     - name: Wait for rollout
       ansible.builtin.command:
-        argv: [kubectl, rollout, status, "deployment/{{ item }}", -n, "{{ ns }}", "--timeout={{ wait_timeout }}s"]
-      loop: "{{ deployments.resources | map(attribute='metadata.name') | list }}"
+        argv: [kubectl, rollout, status, "deployment/{{ item.split('/')[1] }}", -n, "{{ item.split('/')[0] }}", "--timeout={{ wait_timeout }}s"]
+      # "namespace/deployment" for both namespaces
+      loop: >-
+        {{ (deployments.results[0].resources | map(attribute='metadata.name') | map('regex_replace', '^', ns ~ '/') | list)
+           + (deployments.results[1].resources | map(attribute='metadata.name') | map('regex_replace', '^', web_ns ~ '/') | list) }}
       changed_when: false
 
     # ── 6. Smoke test through the gateway, from inside the namespace ──
