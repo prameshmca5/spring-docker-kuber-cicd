@@ -9,7 +9,8 @@
 #   ./mvnw verify for those modules (it needs target/classes, test results and
 #   JaCoCo's target/site/jacoco/jacoco.xml for coverage).
 # react-frontend: analysed with sonar-scanner (brew install sonar-scanner;
-#   the JS/TS analyser needs Node.js).
+#   the JS/TS analyser needs Node.js); run after `npm run test:coverage`
+#   (Vitest), whose react-frontend/coverage/lcov.info gives the coverage.
 # Each analysis waits for SonarQube's quality gate. Prints one line per
 # component (OK / ERROR + dashboard link); exits 1 if any gate failed.
 #
@@ -36,8 +37,13 @@ for c in "$@"; do
   common=(-Dsonar.host.url="$HOST" -Dsonar.projectKey="$key" -Dsonar.projectName="banking $c"
           -Dsonar.qualitygate.wait=true -Dsonar.qualitygate.timeout=300)
   if [ "$c" = react-frontend ]; then
+    [ -f react-frontend/coverage/lcov.info ] \
+      || echo "WARNING: no react-frontend/coverage/lcov.info (run npm run test:coverage): coverage will be 0%"
+    tests='src/**/*.test.js,src/**/*.test.jsx,src/test/**'
     ( cd react-frontend && sonar-scanner "${common[@]}" -Dsonar.sources=src \
-        -Dsonar.exclusions='**/node_modules/**,**/dist/**' )
+        -Dsonar.exclusions="**/node_modules/**,**/dist/**,$tests" \
+        -Dsonar.tests=src -Dsonar.test.inclusions="$tests" \
+        -Dsonar.javascript.lcov.reportPaths=coverage/lcov.info )
     rc=$?
   else
     JAVA_HOME="$(/usr/libexec/java_home -v 17)" ./mvnw -B -ntp -q -f "$c/pom.xml" "$PLUGIN" "${common[@]}"

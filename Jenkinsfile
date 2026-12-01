@@ -12,7 +12,7 @@
 // job's last successful build (stage 2). Untouched components keep running
 // the image they have. One stage per step:
 //
-//   1 Checkout → 2 Detect changes → 3 Maven build + tests → 4 SonarQube
+//   1 Checkout → 2 Detect changes → 3 Maven build + tests (backend) / Frontend tests → 4 SonarQube
 //   quality gate → 5 Build + push images → 6 Sign images → 7 Deploy SIT
 //   → 8 Smoke test SIT → 9 Clean up old images
 //
@@ -201,6 +201,22 @@ MAVEN_MODULES=${env.MAVEN_MODULES}
       post {
         always {
           junit allowEmptyResults: true, testResults: '**/target/surefire-reports/*.xml'
+        }
+      }
+    }
+
+    // Vitest unit tests with coverage (react-frontend/coverage/lcov.info, read
+    // by the SonarQube stage). A failing test fails the build, like Maven's.
+    stage('3 Frontend tests') {
+      when { expression { has('IMAGE_COMPONENTS') && env.IMAGE_COMPONENTS.split(',').contains('react-frontend') } }
+      steps {
+        dir('react-frontend') {
+          sh 'npm ci --no-audit --no-fund && npm run test:coverage'
+        }
+      }
+      post {
+        always {
+          junit allowEmptyResults: true, testResults: 'react-frontend/test-results/junit.xml'
         }
       }
     }

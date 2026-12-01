@@ -38,3 +38,5 @@ build/
 # SonarQube scanner working folders (scripts/sonar-scan.sh)
 .sonar/
 .scannerwork/
+coverage/
+test-results/
