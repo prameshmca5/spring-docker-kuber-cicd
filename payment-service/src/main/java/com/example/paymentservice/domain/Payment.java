@@ -76,10 +76,6 @@ public class Payment {
         return SCHEDULED.equals(status);
     }
 
-    public boolean isDue(LocalDate today) {
-        return isScheduled() && (dueDate == null || !dueDate.isAfter(today));
-    }
-
     /** Saga step 1 done: the account was debited. */
     public void markDebited() {
         require(SCHEDULED);

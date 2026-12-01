@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { formatCurrency, formatDate, maskNumber, titleCase, errorMessage, errorDetails, newKey, greeting } from './format';
-import { emi, fdMaturity, round2, LIMITS } from './finance';
+import { emi, fdMaturity, LIMITS } from './finance';
 import { spendingByMonth, toCsv } from './insights';
 
 describe('format', () => {
@@ -52,14 +52,14 @@ describe('format', () => {
 
 describe('finance', () => {
     it('computes EMI', () => {
-        expect(round2(emi(500000, 10.5, 36))).toBe(16251.22);
+        expect(emi(500000, 10.5, 36)).toBeCloseTo(16251.22, 2);
         expect(emi(1200, 0, 12)).toBe(100);
         expect(emi(0, 10, 12)).toBe(0);
         expect(emi(1000, 10, 0)).toBe(0);
     });
 
     it('computes FD maturity with quarterly compounding', () => {
-        expect(round2(fdMaturity(100000, 7.1, 24))).toBe(115114.2);
+        expect(fdMaturity(100000, 7.1, 24)).toBeCloseTo(115114.2, 1);
         expect(fdMaturity(0, 7, 12)).toBe(0);
         expect(fdMaturity(1000, 7, 0)).toBe(0);
     });

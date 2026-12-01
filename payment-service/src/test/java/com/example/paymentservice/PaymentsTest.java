@@ -89,8 +89,6 @@ class PaymentsTest {
     @Test
     void lifecycleTransitionsAreGuarded() {
         Payment p = payment(1, 7L, 42, "100", today);
-        assertThat(p.isDue(today)).isTrue();
-        assertThat(p.isDue(today.minusDays(1))).isFalse();
         assertThatThrownBy(() -> p.markPaid(LocalDateTime.now(), "x")).isInstanceOf(IllegalStateException.class);   // not debited yet
         assertThatThrownBy(p::markRefunded).isInstanceOf(IllegalStateException.class);
         p.markDebited();
@@ -103,7 +101,6 @@ class PaymentsTest {
         assertThat(p.recordUnavailable()).isEqualTo(1);
         assertThat(p.getAttempts()).isEqualTo(1);
         Payment q = payment(2, null, 42, "5", null);
-        assertThat(q.isDue(today)).isTrue();
         q.assignCustomer(8L);
         q.assignCustomer(9L);
         assertThat(q.getCustomerId()).isEqualTo(8L);

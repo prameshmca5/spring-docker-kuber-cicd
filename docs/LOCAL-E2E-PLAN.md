@@ -215,9 +215,10 @@ The registry is a **`registry:2` Deployment inside minikube** (`k8s/registry.yam
 > **Status (2026-11-30): done.** Runner `mac-minikube` (v2.338.2, labels `self-hosted, macOS, ARM64, minikube`) is installed in
 > `~/actions-runner/spring-docker-kuber-cicd` and runs as a launchd service (`./svc.sh status|stop|start`).
 > The fork requires approval for workflow runs from all outside contributors, and the default workflow token is read-only.
-> `.github/workflows/runner-check.yml` checks the tools, cluster, registry, Vault and SonarQube from a job.
 > Removed: `Jenkinsfile`, `Dockerfile.jenkins`, `docker-compose-jenkins.yml`, `jenkins-setup.md`, `load-images.sh`, and the old workflows.
-> `.gitlab-ci.yml` is still in the repo, and nothing uses it.
+> Later removed with the rest of the unused files (2026-12-01): `.github/`, `.gitlab-ci.yml`, the old `deploy-*.sh` /
+> `install-*.sh` scripts, `docker-compose.yml`, and the unused charts (`springbootapp-chart`, `springbootapp-backend`, `springbootapp-db`,
+> `dedicated-db`, `helm-charts/environments`, loose `helm-charts/*.yaml`). CI/CD is Jenkins only.
 
 ### Phase 5: CI workflow (`.github/workflows/ci.yml`)
 

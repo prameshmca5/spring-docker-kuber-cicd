@@ -22,7 +22,6 @@ import Notifications from './pages/Notifications';
 import Settings from './pages/Settings';
 import Support from './pages/Support';
 import LedgerHealth from './pages/LedgerHealth';
-import './App.css';
 
 function App() {
   return (

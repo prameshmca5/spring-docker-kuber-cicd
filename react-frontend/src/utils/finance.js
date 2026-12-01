@@ -16,7 +16,6 @@ export const fdMaturity = (principal, annualRatePct, months) => {
     return p * (1 + r / 4) ** (4 * years);
 };
 
-export const round2 = (x) => Math.round(x * 100) / 100;
 
 // Same limits account-service enforces (domain/AccountType.java), shown up front.
 export const LIMITS = {
