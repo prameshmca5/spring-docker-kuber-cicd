@@ -1,6 +1,6 @@
-# Passwords are NOT here: ansible/deploy.yml creates the Secrets
-# mysql-credentials (key: password) and postgres-credentials (key: password)
-# from Vault before installing this chart.
+# DB usernames and passwords are NOT here: ansible/deploy.yml creates the Secrets
+# mysql-credentials and postgres-credentials (keys: username, password)
+# from Vault (secret/banking/<env>/db) before installing this chart.
 
 mysql:
   image: mysql:8.0

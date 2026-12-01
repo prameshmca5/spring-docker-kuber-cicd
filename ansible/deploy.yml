@@ -153,6 +153,20 @@
         jwt_secret: "{{ vault.results[1].json.data.data.jwt_secret }}"
       no_log: true
 
+    # The MySQL image's admin account is always "root" (MYSQL_ROOT_PASSWORD);
+    # services use it for several databases, so another name wouldn't work.
+    - name: Check the DB usernames from Vault
+      ansible.builtin.assert:
+        that:
+          - dbs.mysql_username | default('') == 'root'
+          - dbs.postgres_username | default('') | length > 0
+          - dbs.mysql_password | default('') | length > 0
+          - dbs.postgres_password | default('') | length > 0
+        fail_msg: >-
+          secret/banking/{{ env }}/db needs mysql_username (must be root), mysql_password,
+          postgres_username and postgres_password
+        quiet: true
+
     - name: Namespace {{ ns }}
       kubernetes.core.k8s:
         api_version: v1
@@ -166,10 +180,10 @@
           kind: Secret
           metadata: {name: "{{ item.name }}", namespace: "{{ ns }}"}
           type: Opaque
-          stringData: {password: "{{ item.password }}"}
+          stringData: {username: "{{ item.username }}", password: "{{ item.password }}"}
       loop:
-        - {name: mysql-credentials, password: "{{ dbs.mysql_password }}"}
-        - {name: postgres-credentials, password: "{{ dbs.postgres_password }}"}
+        - {name: mysql-credentials, username: "{{ dbs.mysql_username }}", password: "{{ dbs.mysql_password }}"}
+        - {name: postgres-credentials, username: "{{ dbs.postgres_username }}", password: "{{ dbs.postgres_password }}"}
       no_log: true
 
     - name: Per-service secrets (<service>-secrets)
@@ -195,6 +209,7 @@
           metadata: {name: springbootapp-auth-secrets, namespace: "{{ ns }}"}
           type: Opaque
           stringData:
+            SPRING_DATASOURCE_USERNAME: "{{ dbs.postgres_username }}"
             SPRING_DATASOURCE_PASSWORD: "{{ dbs.postgres_password }}"
             JWT_SECRET: "{{ jwt_secret }}"
       no_log: true
@@ -259,8 +274,8 @@
           eurekaFromGlobalConfig: true
           appConfig:
             SPRING_DATASOURCE_URL: "jdbc:postgresql://postgres:5432/{{ auth.db_name }}"
-            SPRING_DATASOURCE_USERNAME: postgres
-            SPRING_DATASOURCE_PASSWORD: null   # remove the chart default; comes from the Secret
+            SPRING_DATASOURCE_USERNAME: null   # remove the chart defaults; both come from
+            SPRING_DATASOURCE_PASSWORD: null   # the Secret (Vault secret/banking/<env>/db)
             SERVER_PORT: "8089"
         wait: true
         timeout: "{{ wait_timeout }}s"
