@@ -29,6 +29,13 @@ public interface AccountClient {
     @PostMapping("/internal/accounts/{id}/debit")
     DebitResult debit(@PathVariable("id") Long accountId, @RequestBody DebitRequest request);
 
+    record RefundRequest(String reference, String originalReference, Long customerId, BigDecimal amount, String description) {
+    }
+
+    /** Internal saga compensation, idempotent by reference. */
+    @PostMapping("/internal/accounts/{id}/refund")
+    DebitResult refund(@PathVariable("id") Long accountId, @RequestBody RefundRequest request);
+
     @GetMapping("/internal/accounts/balances")
     List<Balance> balances();
 }

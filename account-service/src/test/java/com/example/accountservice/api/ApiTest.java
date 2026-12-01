@@ -115,6 +115,12 @@ class ApiTest {
         mvc.perform(post("/internal/accounts/1/debit").contentType(MediaType.APPLICATION_JSON)
                         .content("{\"reference\":\"payment-9\",\"customerId\":7,\"amount\":1200,\"description\":\"Electricity\"}"))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("COMPLETED")).andExpect(jsonPath("$.reference").value("payment-9"));
+        Movement refund = new Movement("refund-payment-9", Movement.Kind.REFUND, Movement.Status.COMPLETED, 7L, null, acc, null,
+                new BigDecimal("1200"), "Refund", null);
+        when(debits.refund(7L, 1L, "refund-payment-9", "payment-9", new BigDecimal("1200"), "Refund")).thenReturn(refund);
+        mvc.perform(post("/internal/accounts/1/refund").contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"reference\":\"refund-payment-9\",\"originalReference\":\"payment-9\",\"customerId\":7,\"amount\":1200,\"description\":\"Refund\"}"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.reference").value("refund-payment-9"));
         when(repo.findAll()).thenReturn(List.of(acc));
         mvc.perform(get("/internal/accounts/balances")).andExpect(jsonPath("$[0].balance").value(250.0))
                 .andExpect(jsonPath("$[0].customerId").value(7));

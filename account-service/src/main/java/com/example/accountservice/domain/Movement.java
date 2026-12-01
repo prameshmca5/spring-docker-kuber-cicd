@@ -18,7 +18,7 @@ import java.util.List;
         @Index(name = "ix_movement_from", columnList = "fromAccountId,createdAt"),
         @Index(name = "ix_movement_customer", columnList = "customerId,createdAt")})
 public class Movement {
-    public enum Kind { TRANSFER, DEPOSIT, BILL_PAYMENT }
+    public enum Kind { TRANSFER, DEPOSIT, BILL_PAYMENT, REFUND }
 
     public enum Status { COMPLETED, BLOCKED }
 

@@ -16,6 +16,8 @@ public interface PaymentRepository extends JpaRepository<Payment, Long> {
             + " order by p.id desc")
     List<Payment> mine(Long customer, Collection<Long> accounts);
 
-    @Query("select p from Payment p where p.status = 'SCHEDULED' and (p.dueDate is null or p.dueDate <= :today) order by p.id")
-    List<Payment> due(LocalDate today, Pageable page);
+    /** Saga work: due scheduled payments, plus sagas in flight (debited, or waiting for their refund). */
+    @Query("select p from Payment p where (p.status = 'SCHEDULED' and (p.dueDate is null or p.dueDate <= :today))"
+            + " or p.status in ('DEBITED', 'REFUND_PENDING') order by p.id")
+    List<Payment> work(LocalDate today, Pageable page);
 }

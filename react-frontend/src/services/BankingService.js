@@ -27,6 +27,7 @@ const BankingService = {
     getPayments: () => data(axios.get('/api/v1/payments')),
     createPayment: (request) => data(axios.post('/api/v1/payments', request)),
     cancelPayment: (id) => data(axios.delete(`/api/v1/payments/${id}`)),
+    getPaymentSteps: (id) => data(axios.get(`/api/v1/payments/${id}/steps`)),
 
     // transaction-service ledger (bank admins only)
     getReconciliation: () => data(axios.get('/api/v1/ledger/reconciliation')),

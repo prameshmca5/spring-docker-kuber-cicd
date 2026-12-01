@@ -37,6 +37,14 @@ public class InternalAccountController {
         return new DebitResult(m.getReference(), m.getStatus().name(), m.getAmount());
     }
 
+    /** Saga compensation: credits back a bill payment the biller rejected (payment-service). */
+    @PostMapping("/{id}/refund")
+    public DebitResult refund(@PathVariable Long id, @Valid @RequestBody RefundRequest request) {
+        Movement m = debits.refund(request.customerId(), id, request.reference(), request.originalReference(), request.amount(),
+                request.description());
+        return new DebitResult(m.getReference(), m.getStatus().name(), m.getAmount());
+    }
+
     /** Every account's balance, for the ledger's reconciliation (transaction-service). */
     @GetMapping("/balances")
     public List<Balance> balances() {

@@ -115,4 +115,32 @@ public class MoneyMovement {
         log.info("Bill payment {} of {} debited from {}", reference, amount, from.getAccountNumber());
         return done;
     }
+
+    /**
+     * Saga compensation for a bill payment: credits the account back.
+     * Idempotent by reference; only against a completed bill payment of the
+     * same account and customer, and never more than was debited.
+     */
+    @Transactional
+    public Movement refund(Long customerId, Long accountId, String reference, String originalReference, BigDecimal amount, String description) {
+        Movement existing = movements.findByReference(reference).orElse(null);
+        if (existing != null) {
+            return existing;
+        }
+        Movement original = movements.findByReference(originalReference)
+                .filter(m -> m.getKind() == Movement.Kind.BILL_PAYMENT && m.getStatus() == Movement.Status.COMPLETED)
+                .filter(m -> accountId.equals(m.getFromAccountId()) && customerId.equals(m.getCustomerId()))
+                .orElseThrow(() -> new BankingException.NotFound("No bill payment " + originalReference + " to refund"));
+        if (amount.compareTo(original.getAmount()) > 0) {
+            throw new BankingException.RuleViolation("Refund exceeds the original payment", List.of("Paid " + original.getAmount()));
+        }
+        Account account = accounts.findById(accountId).orElseThrow(() -> new BankingException.NotFound("Account " + accountId + " not found"));
+        account.credit(amount);
+        accounts.save(account);
+        Movement done = movements.save(new Movement(reference, Movement.Kind.REFUND, Movement.Status.COMPLETED, customerId,
+                null, account, null, amount, description, List.of()));
+        events.postToLedger(LedgerPosting.refund(reference, account, amount, description));
+        log.info("Refund {} of {} credited to {} (compensates {})", reference, amount, account.getAccountNumber(), originalReference);
+        return done;
+    }
 }

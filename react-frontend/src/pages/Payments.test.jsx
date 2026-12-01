@@ -90,4 +90,37 @@ describe('Payments', () => {
         renderPage();
         expect(await screen.findByRole('alert')).toBeInTheDocument();
     });
+
+    it('shows saga states in plain words and each payment\'s steps', async () => {
+        load([
+            { id: 11, accountId: 1, amount: 6000, status: 'REFUNDED', billerName: 'Mobile Recharge', dueDate: '2026-12-01',
+              failureReason: 'Biller rejected the payment: The biller accepts at most 5000 per payment' },
+            { id: 12, accountId: 1, amount: 100, status: 'DEBITED', billerName: 'Piped Gas', dueDate: '2026-12-01' },
+            { id: 13, accountId: 1, amount: 100, status: 'REFUND_PENDING', billerName: 'Water', dueDate: '2026-12-01' },
+        ]);
+        const steps = vi.spyOn(BankingService, 'getPaymentSteps').mockResolvedValueOnce([
+            { id: 1, step: 'DEBIT', outcome: 'DONE', detail: 'Debited 6000 (payment-11)', at: '2026-12-01T10:00:00' },
+            { id: 2, step: 'SETTLE', outcome: 'REJECTED', detail: 'Biller rejected the payment', at: '2026-12-01T10:00:01' },
+            { id: 3, step: 'REFUND', outcome: 'DONE', detail: 'Refunded 6000 (refund-payment-11)', at: '2026-12-01T10:00:02' },
+        ]).mockRejectedValueOnce(new Error('x'));
+        renderPage();
+        const ue = userEvent.setup();
+        expect(await screen.findByText('Refunded')).toBeInTheDocument();
+        expect(screen.getByText('Processing')).toBeInTheDocument();
+        expect(screen.getByText('Refunding')).toBeInTheDocument();
+        expect(screen.getByText(/at most 5000 per payment · amount refunded/)).toBeInTheDocument();
+
+        await ue.click(screen.getByRole('button', { name: 'Steps of payment 11' }));
+        const saga = await screen.findByRole('list', { name: 'Saga of payment 11' });
+        expect(saga).toHaveTextContent('Debit account');
+        expect(saga).toHaveTextContent('Pay biller');
+        expect(saga).toHaveTextContent('Rejected');
+        expect(saga).toHaveTextContent('Refund (compensation)');
+        expect(steps).toHaveBeenCalledWith(11);
+        await ue.click(screen.getByRole('button', { name: 'Steps of payment 11' }));
+        expect(screen.queryByRole('list', { name: 'Saga of payment 11' })).not.toBeInTheDocument();
+
+        await ue.click(screen.getByRole('button', { name: 'Steps of payment 12' }));
+        expect(await screen.findByRole('alert')).toHaveTextContent('Could not load the payment steps.');
+    });
 });

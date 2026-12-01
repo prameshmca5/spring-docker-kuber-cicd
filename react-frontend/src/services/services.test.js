@@ -56,6 +56,8 @@ describe('BankingService', () => {
         await BankingService.getReconciliation();
         expect(get).toHaveBeenLastCalledWith('/api/v1/ledger/reconciliation');
         const del = vi.spyOn(axios, 'delete').mockResolvedValue({ data: {} });
+        await BankingService.getPaymentSteps(4);
+        expect(get).toHaveBeenLastCalledWith('/api/v1/payments/4/steps');
         await BankingService.cancelPayment(4);
         expect(del).toHaveBeenCalledWith('/api/v1/payments/4');
     });

@@ -168,4 +168,32 @@ class ApplicationTest {
         service.history(alice, 0);
         verify(movements, times(2)).findByCustomerIdOrderByCreatedAtDescIdDesc(eq(7L), any());
     }
+
+    @Test
+    void refundsCompensateABillPaymentOnce() {
+        Movement paid = new Movement("payment-9", Movement.Kind.BILL_PAYMENT, Movement.Status.COMPLETED, 7L, a1, null, "Gas",
+                new BigDecimal("1200"), "Gas", null);
+        when(movements.findByReference("refund-payment-9")).thenReturn(Optional.empty());
+        when(movements.findByReference("payment-9")).thenReturn(Optional.of(paid));
+
+        Movement r = new PaymentDebitService(money).refund(7L, 1L, "refund-payment-9", "payment-9", new BigDecimal("1200"), "Refund: Gas");
+        assertThat(r.getKind()).isEqualTo(Movement.Kind.REFUND);
+        assertThat(a1.getBalance()).isEqualByComparingTo("6200");
+        verify(outbox).publish(eq(Events.LEDGER), eq("refund-payment-9"), argThat(p -> {
+            LedgerPosting lp = (LedgerPosting) p;
+            return lp.type().equals("REFUND") && lp.entries().get(0).account().equals(LedgerPosting.BILLERS);
+        }));
+
+        when(movements.findByReference("refund-payment-9")).thenReturn(Optional.of(r));
+        assertThat(money.refund(7L, 1L, "refund-payment-9", "payment-9", new BigDecimal("1200"), "x")).isSameAs(r);
+        assertThat(a1.getBalance()).isEqualByComparingTo("6200");                                   // not twice
+
+        assertThatThrownBy(() -> money.refund(7L, 1L, "refund-x", "payment-9", new BigDecimal("1201"), "x"))
+                .isInstanceOf(BankingException.RuleViolation.class);
+        assertThatThrownBy(() -> money.refund(8L, 1L, "refund-y", "payment-9", BigDecimal.ONE, "x"))
+                .isInstanceOf(BankingException.NotFound.class);                                   // not that customer's payment
+        when(movements.findByReference("payment-77")).thenReturn(Optional.empty());
+        assertThatThrownBy(() -> money.refund(7L, 1L, "refund-z", "payment-77", BigDecimal.ONE, "x"))
+                .isInstanceOf(BankingException.NotFound.class);
+    }
 }

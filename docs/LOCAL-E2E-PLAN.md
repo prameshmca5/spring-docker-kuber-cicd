@@ -87,9 +87,15 @@ employee-service keeps its older controller/service/repository layering. A chang
   (first transfer to a new payee max ₹50,000; 3 transfers of ₹1,000+ to the same payee within 10 minutes; more than 5× the recent average
   above ₹25,000). A blocked transfer moves no money, is kept with its reasons, notifies the customer and answers 422 with the reasons.
   Send `Idempotency-Key` to make retries safe (the website does).
-- **Scheduled bill payments** (payment-service): a due date and status SCHEDULED → PAID / FAILED (with reason) / CANCELLED. An executor
-  (every 30 s) debits due payments through account-service's internal, idempotent `POST /internal/accounts/{id}/debit` (reference
-  `payment-<id>`); if account-service is unavailable the payment stays scheduled and is retried.
+- **Bill payments as a saga** (payment-service, orchestrated by `PaymentSaga`): SCHEDULED until the due date, then
+  `1 DEBIT` the account (account-service internal `POST /internal/accounts/{id}/debit`, reference `payment-<id>`) → DEBITED →
+  `2 SETTLE` with the biller (port `BillerGateway`; `SimulatedBillerGateway` accepts up to a limit per biller, e.g. mobile ₹5,000, and
+  billers listed in `payments.billers.offline` / env `PAYMENTS_BILLERS_OFFLINE` are unreachable) → PAID. If the biller rejects, or is
+  still unreachable after 5 attempts, the saga compensates: REFUND_PENDING → `3 REFUND` (`POST /internal/accounts/{id}/refund`,
+  reference `refund-payment-<id>`, checked against the original debit, reversing ledger journal) → REFUNDED. Insufficient funds at step
+  1: FAILED, nothing moved. The state, a saga-log entry (`GET /api/v1/payments/{id}/steps`, "Details" on the website) and the
+  notification are saved together after every step, so a crash resumes where it stopped; every remote step is idempotent, so resuming
+  never debits or refunds twice. Outages leave the saga where it is for the next run (every 30 s).
 
 **Website (CloudBank UI):** a sidebar + top-bar internet-banking layout (`react-frontend/src/layout`, pages in `src/pages`).
 Real data: Dashboard, Accounts (open account), Transactions (filter, CSV), Transfers (by account number), Bill Payments

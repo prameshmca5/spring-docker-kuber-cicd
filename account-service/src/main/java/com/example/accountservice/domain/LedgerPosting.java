@@ -31,6 +31,12 @@ public record LedgerPosting(String journalId, String type, String description, I
                 List.of(Entry.debitExternal(CASH, amount), Entry.credit(to, amount)));
     }
 
+    /** Compensation of a bill payment: the reverse journal (billers pay the customer back). */
+    public static LedgerPosting refund(String reference, Account to, BigDecimal amount, String description) {
+        return new LedgerPosting(reference, "REFUND", description, Instant.now(),
+                List.of(Entry.debitExternal(BILLERS, amount), Entry.credit(to, amount)));
+    }
+
     public static LedgerPosting billPayment(String reference, Account from, BigDecimal amount, String description) {
         return new LedgerPosting(reference, "BILL_PAYMENT", description, Instant.now(),
                 List.of(Entry.debit(from, amount), Entry.creditExternal(BILLERS, amount)));

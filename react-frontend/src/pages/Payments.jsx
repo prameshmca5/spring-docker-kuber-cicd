@@ -1,5 +1,5 @@
 import React, { useContext, useState } from 'react';
-import { Zap, Smartphone, Wifi, Droplets, Flame, Shield, CalendarClock } from 'lucide-react';
+import { Zap, Smartphone, Wifi, Droplets, Flame, Shield, CalendarClock, ListChecks } from 'lucide-react';
 import { AuthContext } from '../context/authContextObject';
 import BankingService from '../services/BankingService';
 import useAsync from '../hooks/useAsync';
@@ -9,11 +9,15 @@ import { billers } from '../data/demoData';
 import { errorMessage, formatCurrency, formatDate, maskNumber, titleCase } from '../utils/format';
 
 const ICONS = { Zap, Smartphone, Wifi, Droplets, Flame, Shield };
-const PILL = { SCHEDULED: 'warn', PAID: '', FAILED: 'warn', CANCELLED: 'muted' };
+const PILL = { SCHEDULED: 'warn', DEBITED: 'warn', REFUND_PENDING: 'warn', PAID: '', FAILED: 'warn', REFUNDED: 'muted', CANCELLED: 'muted' };
+// Saga states in customer words (payment-service PaymentSaga).
+const STATUS = { DEBITED: 'Processing', REFUND_PENDING: 'Refunding', REFUNDED: 'Refunded' };
+const STEP = { DEBIT: 'Debit account', SETTLE: 'Pay biller', REFUND: 'Refund (compensation)' };
 const today = () => new Date().toLocaleDateString('en-CA');   // YYYY-MM-DD in local time
 
-// Payments are SCHEDULED for a due date; payment-service pays them on that
-// date (debiting the account) and marks them PAID or FAILED with the reason.
+// Payments are SCHEDULED for a due date; payment-service then runs a saga:
+// debit the account → pay the biller → PAID, or refund the account if the
+// biller refuses (REFUNDED). "Details" shows each saga step.
 const Payments = () => {
     const { user } = useContext(AuthContext);
     const { loading, error, data, reload } = useAsync(async () => {
@@ -24,6 +28,7 @@ const Payments = () => {
     const [form, setForm] = useState({ accountId: '', amount: '', dueDate: today() });
     const [busy, setBusy] = useState(false);
     const [message, setMessage] = useState(null);
+    const [open, setOpen] = useState({}); // paymentId → steps (or 'loading')
 
     if (loading) return <Loading />;
     if (error) return <ErrorBox message={error} />;
@@ -57,6 +62,21 @@ const Payments = () => {
             reload();
         } catch (err) {
             setMessage({ ok: false, text: errorMessage(err, 'The payment could not be cancelled.') });
+        }
+    };
+
+    const toggleSteps = async (id) => {
+        if (open[id]) {
+            setOpen({ ...open, [id]: undefined });
+            return;
+        }
+        setOpen({ ...open, [id]: 'loading' });
+        try {
+            const steps = await BankingService.getPaymentSteps(id);
+            setOpen((o) => ({ ...o, [id]: steps }));
+        } catch (err) {
+            setOpen((o) => ({ ...o, [id]: undefined }));
+            setMessage({ ok: false, text: errorMessage(err, 'Could not load the payment steps.') });
         }
     };
 
@@ -108,7 +128,8 @@ const Payments = () => {
                                 </form>
                             )}
                             <p className="small text-muted-cb mt-3 mb-0"><CalendarClock size={14} className="me-1" />
-                                Payments are made automatically on the due date; you can cancel them until then.</p>
+                                Payments are made automatically on the due date; you can cancel them until then. If a biller refuses a
+                                payment (e.g. mobile recharges above ₹5,000), the amount is refunded automatically.</p>
                         </div>
                     </div>
                 </div>
@@ -124,9 +145,26 @@ const Payments = () => {
                                                 <div className="fw-semibold">{p.billerName || `Payment #${p.id}`}</div>
                                                 <div className="text-muted-cb small">{maskNumber(numberOf(p.accountId))} · {p.status === 'PAID'
                                                     ? `paid ${formatDate(p.paidAt)}` : `due ${formatDate(p.dueDate)}`}</div>
-                                                {p.failureReason && <div className="small text-debit">{p.failureReason}</div>}
+                                                {p.failureReason && <div className="small text-debit">{p.failureReason}{p.status === 'REFUNDED' ? ' · amount refunded' : ''}</div>}
+                                                {p.status !== 'SCHEDULED' && p.status !== 'CANCELLED' && (
+                                                    <button type="button" className="btn btn-link btn-sm p-0" onClick={() => toggleSteps(p.id)}
+                                                        aria-expanded={Boolean(open[p.id])} aria-label={`Steps of payment ${p.id}`}>
+                                                        <ListChecks size={13} className="me-1" />{open[p.id] ? 'Hide details' : 'Details'}
+                                                    </button>
+                                                )}
+                                                {Array.isArray(open[p.id]) && (
+                                                    <ol className="small mb-0 mt-1 ps-3" aria-label={`Saga of payment ${p.id}`}>
+                                                        {open[p.id].map((st) => (
+                                                            <li key={st.id}>
+                                                                <span className="fw-semibold">{STEP[st.step] ?? st.step}</span>{' '}
+                                                                <span className={st.outcome === 'DONE' ? 'text-credit' : 'text-debit'}>{titleCase(st.outcome)}</span>
+                                                                <span className="text-muted-cb"> · {st.detail} · {formatDate(st.at, true)}</span>
+                                                            </li>
+                                                        ))}
+                                                    </ol>
+                                                )}
                                             </td>
-                                            <td><span className={`cb-pill ${PILL[p.status] ?? 'muted'}`}>{titleCase(p.status)}</span></td>
+                                            <td><span className={`cb-pill ${PILL[p.status] ?? 'muted'}`}>{STATUS[p.status] ?? titleCase(p.status)}</span></td>
                                             <td className="text-end">
                                                 <div className="fw-bold">{formatCurrency(p.amount)}</div>
                                                 {p.status === 'SCHEDULED' && (

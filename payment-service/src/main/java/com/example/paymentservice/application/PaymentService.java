@@ -1,6 +1,8 @@
 package com.example.paymentservice.application;
 
 import com.example.paymentservice.domain.Payment;
+import com.example.paymentservice.domain.SagaStep;
+import com.example.paymentservice.infrastructure.persistence.SagaStepRepository;
 import com.example.paymentservice.infrastructure.accounts.AccountClient;
 import com.example.paymentservice.infrastructure.messaging.Events;
 import com.example.paymentservice.infrastructure.persistence.PaymentRepository;
@@ -18,18 +20,25 @@ import java.util.Locale;
 import java.util.Set;
 import java.util.stream.Collectors;
 
-/** The caller's bill payments: schedule, list, cancel. Paying is PaymentExecutor's job. */
+/** The caller's bill payments: schedule, list, cancel, saga log. Paying is PaymentSaga's job. */
 @Service
 public class PaymentService {
     private static final Logger log = LoggerFactory.getLogger(PaymentService.class);
     private final PaymentRepository payments;
+    private final SagaStepRepository steps;
     private final AccountClient accounts;
     private final Events events;
 
-    public PaymentService(PaymentRepository payments, AccountClient accounts, Events events) {
+    public PaymentService(PaymentRepository payments, SagaStepRepository steps, AccountClient accounts, Events events) {
         this.payments = payments;
+        this.steps = steps;
         this.accounts = accounts;
         this.events = events;
+    }
+
+    /** The saga log of one of the caller's payments, oldest first. */
+    public List<SagaStep> steps(Caller caller, Long id) {
+        return steps.findByPaymentIdOrderByIdAsc(get(caller, id).getId());
     }
 
     private Set<Long> owned(Caller caller) {

@@ -2,6 +2,7 @@ package com.example.paymentservice.api;
 
 import com.example.paymentservice.application.PaymentService;
 import com.example.paymentservice.domain.Payment;
+import com.example.paymentservice.domain.SagaStep;
 import com.example.platform.idempotency.Idempotency;
 import com.example.platform.security.Caller;
 import jakarta.validation.Valid;
@@ -38,6 +39,12 @@ public class PaymentController {
                                       @Valid @RequestBody SchedulePaymentRequest r) {
         return idempotency.execute("payment:" + caller.id(), key, r, () -> ResponseEntity.status(HttpStatus.CREATED)
                 .body(payments.schedule(caller, r.accountId(), r.billerId(), r.billerName(), r.amount(), r.dueDate())));
+    }
+
+    /** The payment's saga steps (debit, settle, refund) with their outcomes. */
+    @GetMapping("/{id}/steps")
+    public List<SagaStep> steps(Caller caller, @PathVariable Long id) {
+        return payments.steps(caller, id);
     }
 
     /** Cancels a scheduled payment (kept, with status CANCELLED). */
