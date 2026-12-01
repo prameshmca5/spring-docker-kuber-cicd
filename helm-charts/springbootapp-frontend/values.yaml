@@ -40,6 +40,10 @@ ingress:
       paths:
         - path: /
           pathType: Prefix
+  # HTTPS: [{secretName, hosts}]. ansible/deploy.yml sets it to the
+  # cert-manager certificate banking-tls for <env>.banking.localhost
+  # (scripts/certificates.sh); ingress-nginx then redirects http to https.
+  tls: []
 
 autoscaling:
   enabled: false

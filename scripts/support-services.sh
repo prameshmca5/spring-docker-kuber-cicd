@@ -8,7 +8,7 @@
 #
 # Local secrets live in ~/.config/banking-e2e (mode 700), never in the repo:
 #   sonar-admin-password, sonar-token, cosign.key, cosign.password, jwt-<env>,
-#   db-<env>-mysql, db-<env>-postgres
+#   db-<env>-mysql, db-<env>-postgres, ca.key + ca.crt (local root CA)
 #
 # Endpoints:  SonarQube http://localhost:9000   Vault http://localhost:8200 (token: root)
 set -euo pipefail
@@ -101,6 +101,22 @@ if [ ! -s "$SECRETS/cosign.key" ]; then
 fi
 cp "$SECRETS/cosign.pub" "$REPO_DIR/cosign.pub"   # public half is committed
 
+# ── Local root CA for HTTPS (scripts/certificates.sh hands it to cert-manager) ─
+# Made once, valid 10 years. ca.key never leaves ~/.config/banking-e2e and
+# Vault; ca.crt is public (trust it on the Mac: scripts/certificates.sh trust).
+echo "=> Local CA"
+if [ ! -s "$SECRETS/ca.key" ] || [ ! -s "$SECRETS/ca.crt" ]; then
+  ( umask 077
+    openssl req -x509 -newkey rsa:4096 -sha256 -days 3650 -nodes \
+      -keyout "$SECRETS/ca.key" -out "$SECRETS/ca.crt" \
+      -subj "/O=Banking local dev/CN=Banking Local Root CA" \
+      -addext "basicConstraints=critical,CA:TRUE,pathlen:0" \
+      -addext "keyUsage=critical,keyCertSign,cRLSign" 2>/dev/null )
+  chmod 644 "$SECRETS/ca.crt"
+  echo "   CA generated"
+fi
+echo "   $(openssl x509 -in "$SECRETS/ca.crt" -noout -subject -enddate | tr '\n' ' ')"
+
 # ── Vault: seed KV (secret/ is kv-v2 in dev mode) ────────────────────────────
 echo "=> Vault"
 wait_for Vault 60 curl -sf "$VAULT_ADDR/v1/sys/health"
@@ -127,6 +143,8 @@ jq -n --rawfile key "$SECRETS/cosign.key" --rawfile pw "$COSIGN_PW_FILE" \
   '{private_key: $key, password: $pw}' | vault_put ci/cosign
 jq -n --rawfile tok "$TOKEN_FILE" --arg url "$SONAR_URL" \
   '{token: ($tok | rtrimstr("\n")), url: $url}' | vault_put ci/sonar
+jq -n --rawfile crt "$SECRETS/ca.crt" --rawfile key "$SECRETS/ca.key" \
+  '{certificate: $crt, private_key: $key}' | vault_put ci/ca
 
 echo ""
 echo "Ready.  SonarQube $SONAR_URL (admin / see $ADMIN_PW_FILE)   Vault $VAULT_ADDR (token root)"

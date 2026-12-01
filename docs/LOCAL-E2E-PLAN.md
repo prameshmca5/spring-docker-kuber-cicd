@@ -44,17 +44,28 @@ The runner must live on the Mac: GitHub's cloud runners cannot reach a cluster o
 
 | What | Where |
 |---|---|
-| Website | http://sit.banking.localhost, http://oat.banking.localhost (register, then log in) |
-| Pipelines, test results | http://localhost:9090 → SIT: `banking-backend`, `banking-frontend`, `banking-infra`; OAT: `banking-oat` (log in with your Jenkins user) |
+| Website | https://sit.banking.localhost, https://oat.banking.localhost (register, then log in; http redirects to https) |
+| Pipelines, test results | http://localhost:9090 → SIT: `banking-backend`, `banking-frontend`, `banking-infra`; OAT: `banking-oat`; daily `banking-cert-check` (log in with your Jenkins user) |
+| Certificates | `./scripts/cert-check.sh` (validity, days left), `kubectl get certificate -A` |
 | SonarQube / Vault | http://localhost:9000 / http://localhost:8200/ui (token `root`) |
 | Cluster | `k9s -n sit`, `minikube dashboard`, `kubectl get pods -n sit` |
 
-`*.localhost` names resolve to the Mac itself (no `/etc/hosts` entries). The `ingress-forward` container passes the Mac's port 80 to the
+`*.localhost` names resolve to the Mac itself (no `/etc/hosts` entries). The `ingress-forward` container passes the Mac's ports 80 and 443 to the
 minikube ingress controller, which picks the environment's frontend by host name. The frontend's nginx serves the React app and proxies
 `/api/` to that environment's api-gateway.
 
+**HTTPS / certificates:** a local root CA (`~/.config/banking-e2e/ca.crt` + `ca.key`, also in Vault `secret/ci/ca`, valid 10 years, made by
+`scripts/support-services.sh`) is loaded into cert-manager as the ClusterIssuer `banking-ca` (`./scripts/certificates.sh`). Every deploy
+ensures the Certificate `banking-tls` for `<env>.banking.localhost` (90 days, ECDSA, renewed by cert-manager 30 days before expiry) and
+the frontend's Ingress serves it. Validity is checked three ways: each smoke test fetches the site over HTTPS verifying the chain, host name
+and dates like a browser (and the http → https redirect), the playbook fails if the certificate isn't Ready or has under 14 days left
+(`cert_min_days`), and the Jenkins job `banking-cert-check` (`Jenkinsfile.certs`, `scripts/cert-check.sh`) checks every environment daily
+at about 07:00, including that the ingress serves exactly that certificate. Browsers trust it after `./scripts/certificates.sh trust`
+(adds the CA to the login keychain; macOS asks for your password).
+
 **After a Mac or Docker Desktop restart:** minikube and the forwarders come back on their own (check with `minikube status`). Run
-`./scripts/support-services.sh`, because Vault dev mode loses its secrets and every deploy reads them. If a forwarder is missing, re-run
+`./scripts/support-services.sh`, because Vault dev mode loses its secrets and every deploy reads them. A new minikube cluster also needs
+`./scripts/certificates.sh` (cert-manager + the CA issuer). If a forwarder is missing, re-run
 `./scripts/registry.sh` / `./scripts/ingress.sh`.
 
 **Remove an environment:** `kubectl delete namespace oat`, then delete its `Released` PersistentVolumes and

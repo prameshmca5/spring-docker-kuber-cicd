@@ -1,14 +1,17 @@
 #!/bin/bash
 # Set up (or repair) website access from the Mac through the minikube ingress.
 #
-#   http://sit.banking.localhost   → sit frontend   (after a deploy to sit)
-#   http://oat.banking.localhost   → oat frontend   (after a deploy to oat)
+#   https://sit.banking.localhost  → sit frontend   (after a deploy to sit)
+#   https://oat.banking.localhost  → oat frontend   (after a deploy to oat)
+#   http:// redirects to https:// (certificates: scripts/certificates.sh)
 #
 # macOS and browsers resolve every *.localhost name to 127.0.0.1, so no
 # /etc/hosts entries are needed. The ingress-nginx controller listens on the
-# node's port 80 (hostPort); with the docker driver that port isn't reachable
-# from the Mac, so a socat container on the "minikube" Docker network forwards
-# the Mac's localhost:80 to it (same approach as registry-forward). It has
+# node's ports 80 and 443 (hostPort); with the docker driver those aren't
+# reachable from the Mac, so a socat container on the "minikube" Docker network
+# forwards the Mac's localhost:80 and :443 to them (same approach as
+# registry-forward). TLS passes through untouched (TCP), so browsers see the
+# ingress's certificate. It has
 # --restart unless-stopped, so it comes back with Docker Desktop.
 #
 # Safe to re-run, e.g. after a Docker Desktop restart or minikube recreate.
@@ -16,7 +19,6 @@ set -euo pipefail
 
 DOCKER="docker --context desktop-linux"
 NAME=ingress-forward
-HOST_PORT=80
 
 if ! minikube addons list -o json | jq -e '.ingress.Status == "enabled"' >/dev/null; then
   echo "=> Enabling minikube ingress addon"
@@ -24,26 +26,33 @@ if ! minikube addons list -o json | jq -e '.ingress.Status == "enabled"' >/dev/n
 fi
 kubectl -n ingress-nginx rollout status deploy/ingress-nginx-controller --timeout=180s
 
-echo "=> Mac forwarder on localhost:$HOST_PORT"
-if ! $DOCKER ps --format '{{.Names}}' | grep -qx "$NAME"; then
+echo "=> Mac forwarder on localhost:80 and :443"
+# Recreated if missing or from before HTTPS (forwarding only port 80).
+if ! $DOCKER port "$NAME" 443/tcp >/dev/null 2>&1 \
+   || ! $DOCKER ps --format '{{.Names}}' | grep -qx "$NAME"; then
   $DOCKER rm -f "$NAME" >/dev/null 2>&1 || true
   $DOCKER run -d --name "$NAME" --restart unless-stopped \
-    --network minikube -p "127.0.0.1:$HOST_PORT:80" \
-    alpine/socat tcp-listen:80,fork,reuseaddr tcp-connect:minikube:80 >/dev/null
+    --network minikube -p 127.0.0.1:80:80 -p 127.0.0.1:443:443 \
+    --entrypoint sh alpine/socat -c \
+    'socat tcp-listen:80,fork,reuseaddr tcp-connect:minikube:80 &
+     exec socat tcp-listen:443,fork,reuseaddr tcp-connect:minikube:443' >/dev/null
 fi
 
 # Any answer from nginx (404 for an unknown host is fine) means the path works.
 for _ in $(seq 1 30); do
-  code=$(curl -s -o /dev/null -m 5 -w '%{http_code}' "http://127.0.0.1:$HOST_PORT/" || true)
+  code=$(curl -s -o /dev/null -m 5 -w '%{http_code}' "http://127.0.0.1:80/" || true)
   [ "$code" != 000 ] && break; sleep 1
 done
-echo "   ingress answered HTTP $code on localhost:$HOST_PORT"
+echo "   ingress answered HTTP $code on localhost:80"
 
+CA="$HOME/.config/banking-e2e/ca.crt"
 for env in sit oat; do
   host="$env.banking.localhost"
   if kubectl get ingress -n "$env" -o jsonpath='{.items[*].spec.rules[*].host}' 2>/dev/null | grep -qw "$host"; then
-    echo "   http://$host  → $(curl -s -o /dev/null -m 10 -w '%{http_code}' "http://$host/")"
+    code=$(curl -s -o /dev/null -m 10 --cacert "$CA" -w '%{http_code}' "https://$host/" || true)
+    [ "$code" = 000 ] && code="no verified HTTPS (redeploy, or ./scripts/cert-check.sh)"
+    echo "   https://$host  → $code"
   else
-    echo "   http://$host  (not deployed)"
+    echo "   https://$host  (not deployed)"
   fi
 done

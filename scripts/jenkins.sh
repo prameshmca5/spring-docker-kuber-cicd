@@ -96,6 +96,13 @@ if [ ! -f "$JENKINS_HOME/jobs/banking-oat/config.xml" ]; then
   cp "$REPO_DIR/jenkins/oat-job.xml" "$JENKINS_HOME/jobs/banking-oat/config.xml"
 fi
 
+# Daily certificate check (jenkins/cert-check-job.xml, Jenkinsfile.certs).
+if [ ! -f "$JENKINS_HOME/jobs/banking-cert-check/config.xml" ]; then
+  echo "=> Creating job banking-cert-check"
+  mkdir -p "$JENKINS_HOME/jobs/banking-cert-check"
+  cp "$REPO_DIR/jenkins/cert-check-job.xml" "$JENKINS_HOME/jobs/banking-cert-check/config.xml"
+fi
+
 old="$JENKINS_HOME/jobs/banking-cicd/config.xml"
 if [ -f "$old" ] && grep -q '<disabled>false</disabled>' "$old"; then
   echo "=> Disabling the old job banking-cicd (history kept)"
@@ -114,7 +121,7 @@ cat > "$JENKINS_HOME/init.groovy.d/banking-first-builds.groovy" <<'EOF'
 // Written by scripts/jenkins.sh: give SCM polling a baseline for each job.
 // A first build deploys all of that job's components (to SIT, then OAT after
 // approval); later builds deploy only what changed.
-['banking-backend', 'banking-frontend', 'banking-infra'].each { name ->
+['banking-backend', 'banking-frontend', 'banking-infra', 'banking-cert-check'].each { name ->
   def job = jenkins.model.Jenkins.get().getItemByFullName(name)
   def last = job?.getLastBuild()
   if (job != null && (last == null || (!last.isBuilding() && last.getSCMs().isEmpty()))) {
@@ -164,4 +171,4 @@ for _ in $(seq 1 120); do
 done
 echo "   /login → HTTP $code"
 grep -E 'Jenkins is fully up|SEVERE' "$JENKINS_HOME/logs/launchd.log" | tail -5 || true
-echo "Ready.  http://localhost:$PORT/   SIT: banking-backend, banking-frontend, banking-infra   OAT: banking-oat"
+echo "Ready.  http://localhost:$PORT/   SIT: banking-backend, banking-frontend, banking-infra   OAT: banking-oat   Certificates: banking-cert-check"

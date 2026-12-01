@@ -214,6 +214,27 @@
             JWT_SECRET: "{{ jwt_secret }}"
       no_log: true
 
+    # ── TLS certificate for the website (cert-manager, local CA) ──
+    # Always ensured, whichever components deploy; renewal is cert-manager's.
+    - name: Certificate {{ tls_secret }} for {{ web_host }}
+      kubernetes.core.k8s:
+        definition:
+          apiVersion: cert-manager.io/v1
+          kind: Certificate
+          metadata: {name: "{{ tls_secret }}", namespace: "{{ ns }}"}
+          spec:
+            secretName: "{{ tls_secret }}"
+            commonName: "{{ web_host }}"
+            dnsNames: ["{{ web_host }}"]
+            duration: "{{ cert_duration }}"
+            renewBefore: "{{ cert_renew_before }}"
+            privateKey: {algorithm: ECDSA, size: 256, rotationPolicy: Always}
+            usages: [server auth, digital signature, key encipherment]
+            issuerRef: {kind: ClusterIssuer, name: "{{ cert_issuer }}"}
+        wait: true
+        wait_condition: {type: Ready, status: "True"}
+        wait_timeout: 120
+
     # ── 3. Infrastructure ──
     - name: env-infra (MySQL, Postgres, Kafka, global config)
       kubernetes.core.helm:
@@ -293,6 +314,9 @@
             enabled: true
             className: nginx
             hosts: [{host: "{{ web_host }}", paths: [{path: /, pathType: Prefix}]}]
+            # HTTPS with the cert-manager certificate; ingress-nginx then
+            # redirects http:// to https:// (308).
+            tls: [{secretName: "{{ tls_secret }}", hosts: ["{{ web_host }}"]}]
         wait: true
         timeout: "{{ wait_timeout }}s"
       when: "'react-frontend' in deploy_set"
@@ -329,6 +353,28 @@
     # Tagged "smoke" so the pipeline can show deploy and test as separate
     # stages: --skip-tags smoke deploys, --tags smoke only tests. With no
     # tags given, one run does both.
+    - name: Read certificate {{ tls_secret }}
+      tags: [smoke]
+      kubernetes.core.k8s_info:
+        api_version: cert-manager.io/v1
+        kind: Certificate
+        name: "{{ tls_secret }}"
+        namespace: "{{ ns }}"
+      register: cert_info
+
+    - name: Certificate must be Ready with at least {{ cert_min_days }} days left
+      tags: [smoke]
+      vars:
+        cert: "{{ cert_info.resources | first | default({}) }}"
+        ready: "{{ cert.status.conditions | default([]) | selectattr('type', 'equalto', 'Ready') | map(attribute='status') | first | default('False') }}"
+        days_left: "{{ ((cert.status.notAfter | default('1970-01-01T00:00:00Z') | to_datetime('%Y-%m-%dT%H:%M:%SZ')) - now(utc=true)).days }}"
+      ansible.builtin.assert:
+        that:
+          - ready == 'True'
+          - days_left | int >= cert_min_days
+        fail_msg: "Certificate {{ ns }}/{{ tls_secret }}: Ready={{ ready }}, {{ days_left }} days left (minimum {{ cert_min_days }})"
+        success_msg: "Certificate {{ web_host }}: Ready, expires {{ cert.status.notAfter }} ({{ days_left }} days), renewal {{ cert.status.renewalTime | default('-') }}"
+
     - name: Remove previous smoke-test Job
       tags: [smoke]
       kubernetes.core.k8s:
@@ -356,6 +402,12 @@
                   - name: smoke
                     image: curlimages/curl:8.11.1
                     command: [sh, -c, "{{ lookup('ansible.builtin.template', 'smoke-test.sh.j2') }}"]
+                    # ca.crt of the site certificate's issuer: the HTTPS check
+                    # verifies the chain like a browser that trusts the local CA.
+                    volumeMounts: [{name: tls, mountPath: /tls, readOnly: true}]
+                volumes:
+                  - name: tls
+                    secret: {secretName: "{{ tls_secret }}", items: [{key: ca.crt, path: ca.crt}]}
 
     - name: Wait for smoke test, then show its output
       tags: [smoke]

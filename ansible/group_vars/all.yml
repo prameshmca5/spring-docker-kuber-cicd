@@ -48,7 +48,17 @@ frontend:
 # to the minikube ingress controller, which routes by this host name.
 web_domain: banking.localhost
 web_host: "{{ env }}.{{ web_domain }}"
-ingress_controller: http://ingress-nginx-controller.ingress-nginx.svc.cluster.local
+ingress_controller_host: ingress-nginx-controller.ingress-nginx.svc.cluster.local
+
+# HTTPS for the website (scripts/certificates.sh sets up cert-manager and the
+# ClusterIssuer). Each deploy ensures Certificate tls_secret for web_host;
+# cert-manager renews it renew_before expiry. Smoke tests (and the daily
+# banking-cert-check job) fail when fewer than cert_min_days remain.
+cert_issuer: banking-ca
+tls_secret: banking-tls
+cert_duration: 2160h       # 90 days
+cert_renew_before: 720h    # renewed 30 days before expiry (at day 60)
+cert_min_days: 14
 
 # Smoke test (ansible/templates/smoke-test.sh.j2): logs in through the gateway,
 # then calls each service route with the token. Fails on 000/5xx and on

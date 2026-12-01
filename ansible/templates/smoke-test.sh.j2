@@ -31,16 +31,21 @@ if [ "$c" != 200 ] || [ -z "$TOKEN" ]; then
   echo "login failed: $(head -c 300 /tmp/body)"; exit 1
 fi
 
-# The website the way a browser reaches it: ingress controller (routed by
-# host name) → frontend nginx → /api/ proxied to the gateway → auth-service.
-WEB={{ ingress_controller }}
+# The website the way a browser reaches it, over HTTPS: ingress controller
+# (routed by host name, serving the cert-manager certificate) → frontend nginx
+# → /api/ proxied to the gateway → auth-service. curl verifies the certificate
+# like a browser: chain to the local CA, host name, validity dates (no -k).
 HOST={{ web_host }}
-c=$(code -H "Host: $HOST" $WEB/); echo "$c GET http://$HOST/"
-{ [ "$c" = 200 ] && grep -q 'id="root"' /tmp/body; } || { echo "   not the React app: $(head -c 200 /tmp/body)"; fail=1; }
+TLS="--cacert /tls/ca.crt --connect-to $HOST:443:{{ ingress_controller_host }}:443 --connect-to $HOST:80:{{ ingress_controller_host }}:80"
+c=$(code $TLS https://$HOST/); echo "$c GET https://$HOST/ (certificate verified)"
+{ [ "$c" = 200 ] && grep -q 'id="root"' /tmp/body; } || { echo "   not the React app over verified HTTPS: $(head -c 200 /tmp/body)"; fail=1; }
 
-c=$(code -H "Host: $HOST" -X POST -H 'Content-Type: application/json' \
+c=$(code $TLS http://$HOST/); echo "$c GET http://$HOST/ (expect redirect to https)"
+case "$c" in 301|302|307|308) ;; *) fail=1 ;; esac
+
+c=$(code $TLS -X POST -H 'Content-Type: application/json' \
   -d "{\"username\":\"$USER\",\"password\":\"$PASS\"}" \
-  $WEB/api/v1/auth/login); echo "$c POST http://$HOST/api/v1/auth/login"
+  https://$HOST/api/v1/auth/login); echo "$c POST https://$HOST/api/v1/auth/login"
 { [ "$c" = 200 ] && grep -q '"token"' /tmp/body; } || fail=1
 
 # Every service route with the token. 000/5xx = backend down or broken;
