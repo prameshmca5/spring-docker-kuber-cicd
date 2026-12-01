@@ -12,9 +12,9 @@
 // job's last successful build (stage 2). Untouched components keep running
 // the image they have. One stage per step:
 //
-//   1 Checkout → 2 Detect changes → 3 Maven build + tests → 4 Build + push
-//   images → 5 Sign images → 6 Deploy SIT → 7 Smoke test SIT → 8 Clean up
-//   old images
+//   1 Checkout → 2 Detect changes → 3 Maven build + tests → 4 SonarQube
+//   quality gate → 5 Build + push images → 6 Sign images → 7 Deploy SIT
+//   → 8 Smoke test SIT → 9 Clean up old images
 //
 // This is the SIT level. OAT is a separate job, banking-oat (Jenkinsfile.oat),
 // started by hand: it promotes exactly the images SIT runs, without rebuilding.
@@ -29,7 +29,7 @@
 // environment doesn't have yet (OAT gets the version SIT runs), and records
 // what runs where in the ConfigMap release-record. The smoke test always
 // checks the whole environment.
-// Stage 8 keeps the newest 2 distinct images of each service (current + one
+// Stage 9 keeps the newest 2 distinct images of each service (current + one
 // backup) and anything sit/oat runs (scripts/cleanup-images.sh).
 //
 // Concurrency: the deploy-sit / deploy-oat / registry locks are shared by all
@@ -128,6 +128,8 @@ pipeline {
     // assigned (agent none), which dropped /bin ("sh: command not found"), and
     // PATH+EXTRA isn't allowed in a declarative environment block.
     PATH = "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+    // warn: a failed quality gate only marks stage 4 unstable. block: fails the build.
+    SONAR_GATE = 'warn'
     // Without a VAULT_TOKEN the playbook and sign-images.sh use the Vault dev
     // token / ~/.config/banking-e2e on this Mac.
   }
@@ -203,14 +205,32 @@ MAVEN_MODULES=${env.MAVEN_MODULES}
       }
     }
 
-    stage('4 Build + push images') {
+    // Quality gate on the changed components (one Sonar project each,
+    // banking-<component>; scripts/sonar-scan.sh). SONAR_GATE=warn: a failed
+    // gate marks this stage unstable (yellow) and SIT still deploys.
+    // Set SONAR_GATE=block (environment below) to stop the build instead.
+    stage('4 SonarQube quality gate') {
+      when { expression { has('IMAGE_COMPONENTS') } }
+      steps {
+        script {
+          def scan = { sh './scripts/sonar-scan.sh $(echo "$IMAGE_COMPONENTS" | tr "," " ")' }
+          if (env.SONAR_GATE == 'block') {
+            scan()
+          } else {
+            catchError(buildResult: 'SUCCESS', stageResult: 'UNSTABLE', message: 'SonarQube quality gate failed (warning only)') { scan() }
+          }
+        }
+      }
+    }
+
+    stage('5 Build + push images') {
       when { expression { has('IMAGE_COMPONENTS') } }
       steps {
         // Docker's "credsStore": "desktop" needs the macOS keychain, which a
         // launchd job can't always open. Use a copy of the Docker config
         // without credential helpers; the one empty auth entry stops the CLI
         // from auto-detecting the keychain again.
-        // lock('registry'): pushes never overlap stage 8's garbage collection.
+        // lock('registry'): pushes never overlap stage 9's garbage collection.
         lock('registry') {
           sh '''
             T="${WORKSPACE_TMP:-$WORKSPACE@tmp}"
@@ -230,7 +250,7 @@ MAVEN_MODULES=${env.MAVEN_MODULES}
       }
     }
 
-    stage('5 Sign images') {
+    stage('6 Sign images') {
       when { expression { has('IMAGE_COMPONENTS') } }
       steps {
         lock('registry') {
@@ -239,7 +259,7 @@ MAVEN_MODULES=${env.MAVEN_MODULES}
       }
     }
 
-    stage('6 Deploy SIT') {
+    stage('7 Deploy SIT') {
       when { expression { has('DEPLOY_COMPONENTS') } }
       steps {
         lock(resource: 'deploy-sit', inversePrecedence: true) {
@@ -249,7 +269,7 @@ MAVEN_MODULES=${env.MAVEN_MODULES}
       }
     }
 
-    stage('7 Smoke test SIT') {
+    stage('8 Smoke test SIT') {
       when { expression { has('DEPLOY_COMPONENTS') } }
       steps {
         lock(resource: 'deploy-sit', inversePrecedence: true) {
@@ -259,7 +279,7 @@ MAVEN_MODULES=${env.MAVEN_MODULES}
       }
     }
 
-    stage('8 Clean up old images') {
+    stage('9 Clean up old images') {
       when { expression { has('IMAGE_COMPONENTS') } }
       steps {
         // A cleanup problem marks the stage unstable (yellow) but doesn't fail the build.

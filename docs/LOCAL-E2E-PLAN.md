@@ -256,10 +256,16 @@ Start with steps 2, 6 and 8 only, then add the scanners one at a time. Set each 
 >   deploys all of its components. **Build with Parameters → `COMPONENTS`**: `all`, or a list like `api-gateway,payment-service`.
 >   Pipeline, Ansible or docs-only changes start no job: run one by hand to apply them. The old all-in-one job `banking-cicd` is disabled.
 > - **Pipeline:** 1 Checkout → 2 Detect changes → 3 Maven build + tests (`-pl <changed modules> -am`) → 4 Build + push images (only those)
->   → 5 Sign → 6 Deploy SIT → 7 Smoke test SIT → 8 Clean up old images.
+>   → 4 SonarQube quality gate → 5 Build + push images → 6 Sign → 7 Deploy SIT → 8 Smoke test SIT → 9 Clean up old images.
 >   Stages with nothing to do show as skipped. Deploys run `ansible/deploy.yml -e components=...`: only those Helm releases change, and the
 >   rest keep their image. A component missing from the environment (e.g. an empty OAT) is added too, with the version SIT runs. The smoke
 >   test always checks the whole environment.
+> - **SonarQube (stage 4, update 2026-12-01):** `scripts/sonar-scan.sh` analyses only the changed components, one Sonar project each
+>   (`banking-<component>`, e.g. http://localhost:9000/dashboard?id=banking-api-gateway): backend modules with the Sonar Maven plugin
+>   (`-f <module>/pom.xml`, after the Maven build), `react-frontend` with `sonar-scanner` (`brew install sonar-scanner`, needs Node.js).
+>   Each waits for the **Sonar way** quality gate. `SONAR_GATE = 'warn'` in the Jenkinsfile: a failed gate marks the stage unstable
+>   (yellow) and SIT still deploys; set it to `'block'` to stop the build once existing issues are fixed. Token: `~/.config/banking-e2e/sonar-token`.
+>   No coverage yet (no JaCoCo); the "coverage on new code" condition only applies once coverage reports exist.
 > - **What runs where:** the ConfigMap `release-record` in each namespace, one entry per component, `<tag> <digest>`:
 >   `kubectl get cm release-record -n sit -o yaml`. The build name shows the commit, the description the components.
 > - **Trigger:** Jenkins polls GitHub every 2 minutes, because GitHub can't reach this Mac for webhooks.

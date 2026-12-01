@@ -1,4 +1,4 @@
-# API gateway: routes /api/v1/** to the services (found via Eureka) and validates the JWT.
+# API gateway: routes /api/v1/** to the services (found via Eureka) and validates JWTs.
 server:
     port: 8080
 
