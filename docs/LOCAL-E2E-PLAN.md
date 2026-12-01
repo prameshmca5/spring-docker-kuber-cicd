@@ -266,9 +266,10 @@ Start with steps 2, 6 and 8 only, then add the scanners one at a time. Set each 
 >   Each waits for the **Sonar way** quality gate. `SONAR_GATE = 'warn'` in the Jenkinsfile: a failed gate marks the stage unstable
 >   (yellow) and SIT still deploys; set it to `'block'` to stop the build once existing issues are fixed. Token: `~/.config/banking-e2e/sonar-token`.
 >   **Coverage:** JaCoCo (root `pom.xml`, all modules) attaches to the unit tests and writes `target/site/jacoco/jacoco.xml` during
->   `verify`; the Sonar Maven plugin imports it. Today only employee-service has a test (a context-load test: 6.8% of lines); modules
->   without tests get no report. "Sonar way" requires 80% coverage on new code, so real code changes will turn stage 4 yellow until
->   tests are written: that's what warning mode is for. Frontend: Vitest + React Testing Library (`npm run test:coverage` in
+>   `verify`; the Sonar Maven plugin imports it. Every module has unit tests (JUnit 5 + Mockito + MockMvc,
+>   `spring-boot-starter-test` from the root pom; no database, Kafka or Eureka needed): 100% of lines, with the `*Application`
+>   launchers excluded (`sonar.coverage.exclusions`). auth-service's test runs the real SecurityConfig, BCrypt and JWT signing.
+>   "Sonar way" requires 80% coverage on new code, so new code needs tests to keep stage 4 green. Frontend: Vitest + React Testing Library (`npm run test:coverage` in
 >   `react-frontend/`, stage "3 Frontend tests") writes `coverage/lcov.info` for Sonar and `test-results/junit.xml` for Jenkins.
 > - **What runs where:** the ConfigMap `release-record` in each namespace, one entry per component, `<tag> <digest>`:
 >   `kubectl get cm release-record -n sit -o yaml`. The build name shows the commit, the description the components.
