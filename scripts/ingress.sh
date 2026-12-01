@@ -27,12 +27,16 @@ fi
 kubectl -n ingress-nginx rollout status deploy/ingress-nginx-controller --timeout=180s
 
 echo "=> Mac forwarder on localhost:80 and :443"
-# Recreated if missing or from before HTTPS (forwarding only port 80).
+# Recreated if missing, from before HTTPS (port 80 only) or without its fixed
+# IP 192.168.49.251 (a dynamic IP could take the minikube node's own address
+# after a Docker Desktop restart: "Address already in use", node won't start).
+FWD_IP=192.168.49.251
 if ! $DOCKER port "$NAME" 443/tcp >/dev/null 2>&1 \
+   || [ "$($DOCKER inspect "$NAME" --format '{{(index .NetworkSettings.Networks "minikube").IPAMConfig.IPv4Address}}' 2>/dev/null)" != "$FWD_IP" ] \
    || ! $DOCKER ps --format '{{.Names}}' | grep -qx "$NAME"; then
   $DOCKER rm -f "$NAME" >/dev/null 2>&1 || true
   $DOCKER run -d --name "$NAME" --restart unless-stopped \
-    --network minikube -p 127.0.0.1:80:80 -p 127.0.0.1:443:443 \
+    --network minikube --ip "$FWD_IP" -p 127.0.0.1:80:80 -p 127.0.0.1:443:443 \
     --entrypoint sh alpine/socat -c \
     'socat tcp-listen:80,fork,reuseaddr tcp-connect:minikube:80 &
      exec socat tcp-listen:443,fork,reuseaddr tcp-connect:minikube:443' >/dev/null

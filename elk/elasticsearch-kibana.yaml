@@ -28,10 +28,10 @@ spec:
           containers:
             - name: elasticsearch
               env:
-                - {name: ES_JAVA_OPTS, value: "-Xms1g -Xmx1g"}
+                - {name: ES_JAVA_OPTS, value: "-Xms1536m -Xmx1536m"}
               resources:
-                requests: {memory: 2Gi, cpu: 200m}
-                limits: {memory: 2Gi}
+                requests: {memory: 3Gi, cpu: 200m}
+                limits: {memory: 3Gi}
       volumeClaimTemplates:
         - metadata:
             name: elasticsearch-data
@@ -61,9 +61,10 @@ spec:
     spec:
       containers:
         - name: kibana
+          # Kibana 9 needs more than 1 Gi: it was OOM-killed at 1 Gi.
           resources:
-            requests: {memory: 1Gi, cpu: 100m}
-            limits: {memory: 1Gi}
+            requests: {memory: 2Gi, cpu: 100m}
+            limits: {memory: 2Gi}
 ---
 # Kibana at https://kibana.banking.localhost, certificate from the local CA.
 apiVersion: networking.k8s.io/v1

@@ -112,4 +112,14 @@ class CommonControllerTest {
         verify(countryRepository).save(saved.capture());
         assertThat(saved.getValue().getName()).isEqualTo("Japan");
     }
+
+    @Test
+    void aDuplicateCountryIsAConflictNotAServerError() throws Exception {
+        when(countryRepository.existsByNameIgnoreCaseOrCodeIgnoreCase("India", "IN")).thenReturn(true);
+        mvc.perform(post("/api/common/countries").contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"name\":\"India\",\"code\":\"IN\"}"))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.message").value("A country with this name or code already exists"));
+        org.mockito.Mockito.verify(countryRepository, org.mockito.Mockito.never()).save(any());
+    }
 }

@@ -150,6 +150,11 @@ jq -n --rawfile tok "$TOKEN_FILE" --arg url "$SONAR_URL" \
   '{token: ($tok | rtrimstr("\n")), url: $url}' | vault_put ci/sonar
 jq -n --rawfile crt "$SECRETS/ca.crt" --rawfile key "$SECRETS/ca.key" \
   '{certificate: $crt, private_key: $key}' | vault_put ci/ca
+# ELK's elastic password (made by ECK; saved by scripts/elk.sh): restored too.
+if [ -s "$SECRETS/elastic-password" ]; then
+  jq -n --rawfile pw "$SECRETS/elastic-password" \
+    '{username: "elastic", password: $pw, kibana: "https://kibana.banking.localhost"}' | vault_put ci/elastic
+fi
 
 echo ""
 echo "Ready.  SonarQube $SONAR_URL (admin / see $ADMIN_PW_FILE)   Vault $VAULT_ADDR (token root)"

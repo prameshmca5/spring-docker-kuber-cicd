@@ -81,7 +81,7 @@ kept 3 days) → Kibana at https://kibana.banking.localhost. Every request gets 
 gateway, HTTP and Feign calls and Kafka, so `trace_id : "<id>"` in Kibana shows one request in every service; the gateway returns it as
 `X-Trace-Id`. `./scripts/log-check.sh sit` proves it end to end (a real transfer's trace must reach Elasticsearch from api-gateway,
 account-service, transaction-service and notification-service, and every Deployment must be shipping logs); the SIT pipeline runs it as
-stage 9 (warning only). The `elastic` password is also in Vault `secret/ci/elastic`. Memory: about 4.5 GiB for the ELK pods.
+stage 9 (warning only). The `elastic` password is also in Vault `secret/ci/elastic`. Memory: about 7 GiB for the ELK pods (Elasticsearch 3, Kibana 2, Logstash 1.5, Filebeat 0.6); minikube has 20 GB.
 
 **Sample data:** `./scripts/seed-data.sh <env>` fills every page through the real APIs: countries, 12 bank customer records and 8
 employees (as `bankadmin`), and 5 demo customers with savings and salary/current accounts, 10 transfers between them and scheduled bill

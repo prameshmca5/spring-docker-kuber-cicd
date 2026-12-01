@@ -7,7 +7,8 @@
 #   2. Elasticsearch (ELK, scripts/elk.sh) must hold log lines with that
 #      trace_id from every one of those services (proves collection through
 #      Filebeat → Logstash → Elasticsearch and trace propagation end to end);
-#   3. every Deployment in the namespace must have shipped logs recently;
+#   3. every Deployment in the namespace must have shipped logs recently
+#      (databases and Kafka may be quiet);
 #   4. ERROR lines per service in the window are reported (not a failure).
 #
 #   ./scripts/log-check.sh [sit|oat]      (default sit; exits 1 on a failed check)
@@ -30,7 +31,7 @@ kubectl get ns "$ENV" >/dev/null 2>&1 || { echo "Environment $ENV is not deploye
 
 PORT=$((31000 + RANDOM % 1000))
 kubectl -n logging port-forward svc/logs-es-http "$PORT:9200" >/dev/null 2>&1 & PF=$!
-trap 'kill $PF 2>/dev/null' EXIT
+trap 'kill $PF 2>/dev/null; wait $PF 2>/dev/null' EXIT
 ES_PW="$(kubectl -n logging get secret logs-es-elastic-user -o jsonpath='{.data.elastic}' | base64 -d)"
 ES() {  # ES <json query> → search response over the banking log indices
   curl -sk -u "elastic:$ES_PW" -H 'Content-Type: application/json' "https://127.0.0.1:$PORT/logstash-banking-*/_search" -d "$1"
@@ -60,7 +61,7 @@ TA=$(login logcheck.alpha | jq -r '.token // empty'); TB=$(login logcheck.beta |
 [ -n "$TA" ] && [ -n "$TB" ] || { echo "FAIL: could not log in through $SITE"; exit 1; }
 FROM=$(account "$TA" 1000000 | jq -r .id); TO=$(account "$TB" 0 | jq -r .accountNumber)
 
-HDRS=$(mktemp); trap 'kill $PF 2>/dev/null; rm -f "$HDRS"' EXIT
+HDRS=$(mktemp); trap 'kill $PF 2>/dev/null; wait $PF 2>/dev/null; rm -f "$HDRS"' EXIT
 code=$("${CURL[@]}" -o /dev/null -D "$HDRS" -w '%{http_code}' -X POST "$SITE/api/v1/accounts/transfer" -H "$JSON" \
         -H "Authorization: Bearer $TA" -d "{\"fromAccountId\":$FROM,\"toAccountNumber\":\"$TO\",\"amount\":1,\"description\":\"log check\"}")
 TRACE=$(tr -d '\r' < "$HDRS" | awk -F': ' 'tolower($1)=="x-trace-id" {print $2}')
@@ -89,18 +90,20 @@ ES "{\"size\":50,\"query\":{\"term\":{\"trace_id\":\"$TRACE\"}},\"sort\":[{\"@ti
 
 # ── 3. Every Deployment ships logs ──────────────────────────────────────────
 echo ""
-echo "Log lines per service in the last $WINDOW (namespace $ENV):"
-agg() {  # agg <extra filter json or empty> → "service count"
-  ES "{\"size\":0,\"query\":{\"bool\":{\"filter\":[{\"term\":{\"env\":\"$ENV\"}},{\"range\":{\"@timestamp\":{\"gte\":\"now-$WINDOW\"}}}$1]}},\"aggs\":{\"s\":{\"terms\":{\"field\":\"service\",\"size\":100}}}}" \
-    | jq -r '.aggregations.s.buckets[]? | "\(.key) \(.doc_count)"'
+echo "Log lines per Deployment in the last $WINDOW (namespace $ENV):"
+count() {  # count <deployment> [extra filter json] → log lines from its pods
+  ES "{\"size\":0,\"track_total_hits\":true,\"query\":{\"bool\":{\"filter\":[{\"term\":{\"env\":\"$ENV\"}},{\"prefix\":{\"pod\":\"$1-\"}},{\"range\":{\"@timestamp\":{\"gte\":\"now-$WINDOW\"}}}${2:-}]}}}" \
+    | jq -r '.hits.total.value // 0'
 }
-counts=$(agg ""); errors=$(agg ',{"term":{"log_level":"ERROR"}}')
-for app in $(kubectl get deploy -n "$ENV" -o jsonpath='{range .items[*]}{.spec.template.metadata.labels.app}{" "}{.spec.template.metadata.labels.app\.kubernetes\.io/name}{"\n"}{end}' | awk '{print $1 ? $1 : $2}' | sort -u); do
-  n=$(awk -v a="$app" '$1==a {print $2}' <<<"$counts"); e=$(awk -v a="$app" '$1==a {print $2}' <<<"$errors")
-  if [ -n "$n" ]; then status=OK
-  elif printf '%s\n' "${QUIET[@]}" | grep -qx "$app"; then status="quiet (ok for infrastructure)"
+# By Deployment (pod name prefix), not by label: auth-service and the
+# frontend share the chart label app=springbootapp-chart.
+for d in $(kubectl get deploy -n "$ENV" -o jsonpath='{.items[*].metadata.name}'); do
+  n=$(count "$d"); e=$(count "$d" ',{"term":{"log_level":"ERROR"}}')
+  name=${d%-deployment}
+  if [ "${n:-0}" -gt 0 ]; then status=OK
+  elif printf '%s\n' "${QUIET[@]}" | grep -qx "$name"; then status="quiet (ok for infrastructure)"
   else status="NO LOGS"; failed=1; fi
-  printf '  %-26s %6s lines  %3s errors  %s\n' "$app" "${n:-0}" "${e:-0}" "$status"
+  printf '  %-40s %6s lines  %3s errors  %s\n' "$d" "$n" "$e" "$status"
 done
 
 echo ""
