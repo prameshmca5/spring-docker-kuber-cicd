@@ -47,6 +47,8 @@ The runner must live on the Mac: GitHub's cloud runners cannot reach a cluster o
 | Website | https://sit.banking.localhost, https://oat.banking.localhost (register, then log in; http redirects to https) |
 | Pipelines, test results | http://localhost:9090 → SIT: `banking-backend`, `banking-frontend`, `banking-infra`; OAT: `banking-oat`; daily `banking-cert-check` (log in with your Jenkins user) |
 | Certificates | `./scripts/cert-check.sh` (validity, days left), `kubectl get certificate -A` |
+| Central logs (ELK) | https://kibana.banking.localhost (user `elastic`, password `~/.config/banking-e2e/elastic-password`) → Discover → "Banking logs" |
+| Sample data | `./scripts/seed-data.sh sit` (demo logins `ravi.kumar`, `priya.sharma`, `arjun.mehta`, `ananya.iyer`, `vikram.singh` / `Demo@12345`) |
 | SonarQube / Vault | http://localhost:9000 / http://localhost:8200/ui (token `root`) |
 | Cluster | `k9s -n sit`, `minikube dashboard`, `kubectl get pods -n sit` |
 
@@ -71,6 +73,19 @@ notification-service returns only the caller's own notifications. Without `X-Use
 (`APP_ADMIN_USERNAME` / `APP_ADMIN_PASSWORD`). customer-service and employee-service require `ROLE_ADMIN` (403 for customers);
 common-service master data is readable by all and changeable by admins only. The website shows the "Bank admin" menu (Customers,
 Employees) only to admins. The smoke test logs in as the admin and checks admin routes give 200 to it and 403 to a customer.
+
+**Central logging (ELK) and log tracing:** `./scripts/elk.sh` installs the ECK operator (3.5.0) and Elastic 9.5.5 in namespace
+`logging` (`elk/`): Filebeat (DaemonSet) reads every container log in sit, oat, ingress-nginx and cert-manager → Logstash parses the
+services' JSON lines into `service`, `log_level`, `trace_id`, `span_id`, `logger`, `env` → Elasticsearch (`logstash-banking-YYYY.MM.dd`,
+kept 3 days) → Kibana at https://kibana.banking.localhost. Every request gets one trace id (Micrometer Tracing) that travels through the
+gateway, HTTP and Feign calls and Kafka, so `trace_id : "<id>"` in Kibana shows one request in every service; the gateway returns it as
+`X-Trace-Id`. `./scripts/log-check.sh sit` proves it end to end (a real transfer's trace must reach Elasticsearch from api-gateway,
+account-service, transaction-service and notification-service, and every Deployment must be shipping logs); the SIT pipeline runs it as
+stage 9 (warning only). The `elastic` password is also in Vault `secret/ci/elastic`. Memory: about 4.5 GiB for the ELK pods.
+
+**Sample data:** `./scripts/seed-data.sh <env>` fills every page through the real APIs: countries, 12 bank customer records and 8
+employees (as `bankadmin`), and 5 demo customers with savings and salary/current accounts, 10 transfers between them and scheduled bill
+payments (so transactions and notifications exist). Re-running keeps existing data.
 
 **HTTPS / certificates:** a local root CA (`~/.config/banking-e2e/ca.crt` + `ca.key`, also in Vault `secret/ci/ca`, valid 10 years, made by
 `scripts/support-services.sh`) is loaded into cert-manager as the ClusterIssuer `banking-ca` (`./scripts/certificates.sh`). Every deploy
