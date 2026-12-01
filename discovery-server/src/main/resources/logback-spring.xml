@@ -39,7 +39,16 @@
         </encoder>
     </appender>
 
-    <root level="INFO">
-        <appender-ref ref="JSON_CONSOLE"/>
-    </root>
+    <!-- JSON for the cluster (Filebeat → Logstash → ELK); plain text when run
+         from the IDE with profile "local" (scripts/dev-connect.sh). -->
+    <springProfile name="!local">
+        <root level="INFO">
+            <appender-ref ref="JSON_CONSOLE"/>
+        </root>
+    </springProfile>
+    <springProfile name="local">
+        <root level="INFO">
+            <appender-ref ref="CONSOLE"/>
+        </root>
+    </springProfile>
 </configuration>

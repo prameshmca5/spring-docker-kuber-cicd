@@ -1,0 +1,95 @@
+{
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "type": "java",
+      "request": "launch",
+      "name": "Local: account-service (SIT data)",
+      "projectName": "account-service",
+      "mainClass": "com.example.accountservice.AccountServiceApplication",
+      "envFile": "${workspaceFolder}/.env.local/account-service.env",
+      "args": "--spring.config.additional-location=optional:file:${workspaceFolder}/dev/",
+      "console": "integratedTerminal"
+    },
+    {
+      "type": "java",
+      "request": "launch",
+      "name": "Local: transaction-service (SIT data)",
+      "projectName": "transaction-service",
+      "mainClass": "com.example.transactionservice.TransactionServiceApplication",
+      "envFile": "${workspaceFolder}/.env.local/transaction-service.env",
+      "args": "--spring.config.additional-location=optional:file:${workspaceFolder}/dev/",
+      "console": "integratedTerminal"
+    },
+    {
+      "type": "java",
+      "request": "launch",
+      "name": "Local: payment-service (SIT data)",
+      "projectName": "payment-service",
+      "mainClass": "com.example.paymentservice.PaymentServiceApplication",
+      "envFile": "${workspaceFolder}/.env.local/payment-service.env",
+      "args": "--spring.config.additional-location=optional:file:${workspaceFolder}/dev/",
+      "console": "integratedTerminal"
+    },
+    {
+      "type": "java",
+      "request": "launch",
+      "name": "Local: customer-service (SIT data)",
+      "projectName": "customer-service",
+      "mainClass": "com.example.customerservice.CustomerServiceApplication",
+      "envFile": "${workspaceFolder}/.env.local/customer-service.env",
+      "args": "--spring.config.additional-location=optional:file:${workspaceFolder}/dev/",
+      "console": "integratedTerminal"
+    },
+    {
+      "type": "java",
+      "request": "launch",
+      "name": "Local: notification-service (SIT data)",
+      "projectName": "notification-service",
+      "mainClass": "com.example.notificationservice.NotificationServiceApplication",
+      "envFile": "${workspaceFolder}/.env.local/notification-service.env",
+      "args": "--spring.config.additional-location=optional:file:${workspaceFolder}/dev/",
+      "console": "integratedTerminal"
+    },
+    {
+      "type": "java",
+      "request": "launch",
+      "name": "Local: common-service (SIT data)",
+      "projectName": "common-service",
+      "mainClass": "com.example.commonservice.CommonServiceApplication",
+      "envFile": "${workspaceFolder}/.env.local/common-service.env",
+      "args": "--spring.config.additional-location=optional:file:${workspaceFolder}/dev/",
+      "console": "integratedTerminal"
+    },
+    {
+      "type": "java",
+      "request": "launch",
+      "name": "Local: employee-service (SIT data)",
+      "projectName": "employee-service",
+      "mainClass": "com.example.springbootapps.SpringbootappsApplication",
+      "envFile": "${workspaceFolder}/.env.local/employee-service.env",
+      "args": "--spring.config.additional-location=optional:file:${workspaceFolder}/dev/",
+      "console": "integratedTerminal"
+    },
+    {
+      "type": "java",
+      "request": "launch",
+      "name": "Local: auth-service (SIT data)",
+      "projectName": "auth-service",
+      "mainClass": "com.example.authservice.AuthServiceApplication",
+      "envFile": "${workspaceFolder}/.env.local/auth-service.env",
+      "args": "--spring.config.additional-location=optional:file:${workspaceFolder}/dev/",
+      "console": "integratedTerminal"
+    },
+    {
+      "type": "java",
+      "request": "launch",
+      "name": "Local: api-gateway (SIT data)",
+      "projectName": "api-gateway",
+      "mainClass": "com.example.apigateway.ApiGatewayApplication",
+      "envFile": "${workspaceFolder}/.env.local/api-gateway.env",
+      "args": "--spring.config.additional-location=optional:file:${workspaceFolder}/dev/",
+      "console": "integratedTerminal"
+    }
+  ]
+}

@@ -1,0 +1,33 @@
+# Spring profile "local": run one service from your IDE against SIT's real
+# databases and Kafka, which scripts/dev-connect.sh forwards to localhost.
+# Loaded with --spring.profiles.active=local
+#            --spring.config.additional-location=optional:file:dev/
+# (the VS Code launch configurations in .vscode/launch.json do both).
+# Database URL, user and password come from .env.local/<service>.env.
+
+# Don't join SIT's Eureka: the cluster can't reach your Mac, so it must not
+# send traffic to the local copy.
+eureka:
+  client:
+    enabled: false
+spring:
+  cloud:
+    discovery:
+      enabled: false
+    openfeign:
+      client:
+        config:
+          # Feign calls go to the SIT services forwarded by dev-connect.sh.
+          account-service: {url: "http://localhost:18081"}
+          transaction-service: {url: "http://localhost:18083"}
+          payment-service: {url: "http://localhost:18085"}
+  kafka:
+    # Kafka advertises kafka.sit.svc.cluster.local:9092; dev-connect.sh tells
+    # you the one /etc/hosts line that maps it to 127.0.0.1.
+    bootstrap-servers: localhost:9092
+    producer:
+      properties:
+        max.block.ms: 5000     # don't hang if Kafka isn't forwarded
+  jpa:
+    show-sql: false
+# Plain-text console logs for this profile: see each logback-spring.xml.

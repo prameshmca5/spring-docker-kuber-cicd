@@ -40,3 +40,6 @@ build/
 .scannerwork/
 coverage/
 test-results/
+
+# Local dev against SIT (scripts/dev-connect.sh): credentials
+.env.local/
