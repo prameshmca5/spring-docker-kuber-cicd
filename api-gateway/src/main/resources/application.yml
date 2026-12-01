@@ -39,7 +39,7 @@ spring:
                 - id: transaction-service
                   uri: http://transaction-service:8083
                   predicates:
-                      - Path=/api/v1/transactions/**
+                      - Path=/api/v1/transactions/**,/api/v1/ledger/**
                   filters:
                       - AuthenticationFilter
                 - id: notification-service

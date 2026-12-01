@@ -59,7 +59,7 @@ List changedComponents(String group, List files) {
     if (group == 'backend') {
       def top = f.contains('/') ? f.substring(0, f.indexOf('/')) : f
       if (backend.contains(top)) { hit.add(top) }
-      else if (f == 'pom.xml' || f == 'mvnw' || f.startsWith('.mvn/')) { hit.addAll(backend) }
+      else if (f == 'pom.xml' || f == 'mvnw' || f.startsWith('.mvn/') || f.startsWith('banking-platform/')) { hit.addAll(backend) }   // shared library: every service
       else if (f.startsWith('helm-charts/banking-service/')) { hit.addAll(backend); hit.remove('auth-service') }
       else if (f.startsWith('helm-charts/springbootapp-auth/')) { hit.add('auth-service') }
     } else if (group == 'frontend') {
@@ -196,7 +196,7 @@ MAVEN_MODULES=${env.MAVEN_MODULES}
     stage('3 Maven build + tests') {
       when { expression { has('MAVEN_MODULES') } }
       steps {
-        sh 'JAVA_HOME="$(/usr/libexec/java_home -v 17)" ./mvnw -B -ntp -pl "$MAVEN_MODULES" -am verify'
+        sh 'JAVA_HOME="$(/usr/libexec/java_home -v 17)" ./mvnw -B -ntp -pl "$MAVEN_MODULES" -am install'   // install: Sonar analyses a module on its own and needs banking-platform in ~/.m2
       }
       post {
         always {

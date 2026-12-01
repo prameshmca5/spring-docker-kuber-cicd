@@ -26,6 +26,14 @@ spring:
         use_sql_comments: true
         generate_statistics: false
 
+# banking-platform: transactional outbox (ledger postings, notifications) and
+# Idempotency-Key support for POSTs.
+platform:
+  outbox:
+    enabled: true
+  idempotency:
+    enabled: true
+
 eureka:
   client:
     service-url:

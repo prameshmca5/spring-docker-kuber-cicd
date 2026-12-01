@@ -11,9 +11,18 @@ spring:
     driver-class-name: com.mysql.cj.jdbc.Driver
   kafka:
     bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:localhost:9092}
-    producer:
-      key-serializer: org.apache.kafka.common.serialization.StringSerializer
-      value-serializer: org.springframework.kafka.support.serializer.JsonSerializer
+    listener:
+      observation-enabled: true   # continue the trace of the request that moved the money
+    # Ledger postings from account-service (topic ledger.postings).
+    consumer:
+      group-id: ledger
+      auto-offset-reset: earliest
+      key-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+      value-deserializer: org.springframework.kafka.support.serializer.JsonDeserializer
+      properties:
+        spring.json.trusted.packages: "*"
+        spring.json.use.type.headers: false
+        spring.json.value.default.type: com.example.transactionservice.infrastructure.messaging.PostingMessage
   jpa:
     hibernate:
       ddl-auto: update
@@ -23,6 +32,11 @@ spring:
         format_sql: true
         use_sql_comments: true
         generate_statistics: false
+
+# Ledger health is for bank admins only (banking-platform).
+platform:
+  security:
+    admin-paths: [/api/v1/ledger]
 
 eureka:
   client:

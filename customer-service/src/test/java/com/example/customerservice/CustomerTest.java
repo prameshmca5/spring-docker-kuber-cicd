@@ -1,5 +1,7 @@
 package com.example.customerservice;
 
+import com.example.customerservice.domain.Customer;
+
 import org.junit.jupiter.api.Test;
 
 import static org.assertj.core.api.Assertions.assertThat;

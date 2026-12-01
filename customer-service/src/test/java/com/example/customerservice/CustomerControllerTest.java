@@ -1,5 +1,11 @@
 package com.example.customerservice;
 
+import com.example.customerservice.api.CustomerController;
+import com.example.customerservice.application.CustomerService;
+import com.example.customerservice.domain.Customer;
+import com.example.customerservice.infrastructure.persistence.CustomerRepository;
+import com.example.platform.web.PlatformExceptionHandler;
+
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -30,7 +36,8 @@ class CustomerControllerTest {
 
     @BeforeEach
     void setUp() {
-        mvc = MockMvcBuilders.standaloneSetup(new CustomerController(repository)).build();
+        mvc = MockMvcBuilders.standaloneSetup(new CustomerController(new CustomerService(repository)))
+                .setControllerAdvice(new PlatformExceptionHandler()).build();
     }
 
     private static Customer customer(long id, String email) {

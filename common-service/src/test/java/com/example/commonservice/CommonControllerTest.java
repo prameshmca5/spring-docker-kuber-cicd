@@ -1,8 +1,8 @@
 package com.example.commonservice;
 
-import com.example.commonservice.controller.CommonController;
-import com.example.commonservice.entity.*;
-import com.example.commonservice.repository.*;
+import com.example.commonservice.api.CommonController;
+import com.example.commonservice.domain.*;
+import com.example.commonservice.infrastructure.persistence.*;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -41,7 +41,8 @@ class CommonControllerTest {
 
     @BeforeEach
     void setUp() {
-        mvc = MockMvcBuilders.standaloneSetup(controller).build();
+        mvc = MockMvcBuilders.standaloneSetup(controller)
+                .setControllerAdvice(new com.example.platform.web.PlatformExceptionHandler()).build();
     }
 
     private static Country india() {

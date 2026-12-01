@@ -70,23 +70,27 @@ regions_backend="$BACKEND_MODULES/.*
 helm-charts/(banking-service|springbootapp-auth)/.*
 pom\\.xml
 mvnw
-\\.mvn/.*"
+\\.mvn/.*
+banking-platform/.*"
 regions_frontend='react-frontend/.*
 helm-charts/springbootapp-frontend/.*'
 regions_infra='helm-charts/env-infra/.*'
 
+# Created if missing, rewritten when the template or regions changed (build
+# history is kept: it lives in builds/, not in config.xml).
 for group in backend frontend infra; do
   dir="$JENKINS_HOME/jobs/banking-$group"
-  [ -f "$dir/config.xml" ] && continue
-  echo "=> Creating job banking-$group"
   mkdir -p "$dir"
   regions_var="regions_$group"
-  GROUP="$group" REGIONS="${!regions_var}" python3 - "$REPO_DIR/jenkins/job.xml.tmpl" > "$dir/config.xml" <<'PY'
+  GROUP="$group" REGIONS="${!regions_var}" python3 - "$REPO_DIR/jenkins/job.xml.tmpl" > "$dir/config.xml.new" <<'PY'
 import os, sys
 from xml.sax.saxutils import escape
 t = open(sys.argv[1]).read()
 sys.stdout.write(t.replace('@GROUP@', os.environ['GROUP']).replace('@REGIONS@', escape(os.environ['REGIONS'])))
 PY
+  if [ ! -f "$dir/config.xml" ]; then echo "=> Creating job banking-$group"; mv "$dir/config.xml.new" "$dir/config.xml"
+  elif ! cmp -s "$dir/config.xml.new" "$dir/config.xml"; then echo "=> Updating job banking-$group"; mv "$dir/config.xml.new" "$dir/config.xml"
+  else rm -f "$dir/config.xml.new"; fi
 done
 
 # OAT level: one manual job that promotes what SIT runs (jenkins/oat-job.xml).

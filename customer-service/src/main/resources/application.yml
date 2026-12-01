@@ -19,6 +19,11 @@ spring:
         use_sql_comments: true
         generate_statistics: false
 
+# Customer records are for bank admins only (banking-platform).
+platform:
+  security:
+    admin-paths: [/api/v1/customers]
+
 eureka:
   client:
     service-url:

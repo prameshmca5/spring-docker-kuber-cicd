@@ -33,6 +33,11 @@ management:
       exposure:
         include: health
 
+# The staff directory is for bank admins only (banking-platform).
+platform:
+  security:
+    admin-paths: [/api/v1/employees]
+
 eureka:
   client:
     service-url:

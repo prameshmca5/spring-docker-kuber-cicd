@@ -1,10 +1,15 @@
 package com.example.notificationservice;
 
+import com.example.notificationservice.api.NotificationController;
+import com.example.notificationservice.application.NotificationService;
+import com.example.notificationservice.domain.Notification;
+import com.example.notificationservice.infrastructure.messaging.NotificationEvent;
+import com.example.notificationservice.infrastructure.messaging.NotificationKafkaListener;
+import com.example.notificationservice.infrastructure.persistence.NotificationRepository;
+import com.example.platform.security.CallerArgumentResolver;
+import com.example.platform.web.PlatformExceptionHandler;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
-import org.mockito.Mock;
-import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 
@@ -13,17 +18,15 @@ import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.hasSize;
-import static org.mockito.Mockito.verify;
-import static org.mockito.Mockito.when;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
-@ExtendWith(MockitoExtension.class)
 class NotificationServiceTest {
-
-    @Mock
-    private NotificationRepository repository;
+    private final NotificationRepository repository = mock(NotificationRepository.class);
+    private final NotificationService service = new NotificationService(repository);
 
     private static Notification notification(long id, long customerId, String message, LocalDateTime at) {
         Notification n = new Notification();
@@ -35,33 +38,26 @@ class NotificationServiceTest {
     }
 
     @Test
-    void returnsOnlyTheCustomersNotificationsNewestFirst() throws Exception {
+    void customersReadOnlyTheirOwnNotifications() throws Exception {
         LocalDateTime t = LocalDateTime.of(2026, 11, 30, 10, 0);
-        when(repository.findAll()).thenReturn(List.of(
-                notification(1, 7, "older", t),
-                notification(2, 8, "someone else", t.plusHours(2)),
-                notification(3, 7, "newer", t.plusHours(1))));
-        MockMvc mvc = MockMvcBuilders.standaloneSetup(new NotificationController(repository)).build();
+        when(repository.findByCustomerIdOrderByTimestampDescIdDesc(7L)).thenReturn(List.of(
+                notification(3, 7, "newer", t.plusHours(1)), notification(1, 7, "older", t)));
+        MockMvc mvc = MockMvcBuilders.standaloneSetup(new NotificationController(service))
+                .setControllerAdvice(new PlatformExceptionHandler()).setCustomArgumentResolvers(new CallerArgumentResolver()).build();
 
         mvc.perform(get("/api/v1/notifications/7").header("X-User-Id", "7"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$", hasSize(2)))
-                .andExpect(jsonPath("$[0].message").value("newer"))
-                .andExpect(jsonPath("$[1].message").value("older"));
-    }
-
-    @Test
-    void onlyTheCustomerCanReadTheirNotifications() throws Exception {
-        MockMvc mvc = MockMvcBuilders.standaloneSetup(new NotificationController(repository)).build();
+                .andExpect(jsonPath("$[0].message").value("newer"));
         mvc.perform(get("/api/v1/notifications/7").header("X-User-Id", "8")).andExpect(status().isForbidden());
         mvc.perform(get("/api/v1/notifications/7")).andExpect(status().isUnauthorized());
-        org.mockito.Mockito.verifyNoInteractions(repository);
+        verify(repository, times(1)).findByCustomerIdOrderByTimestampDescIdDesc(any());
     }
 
     @Test
     void kafkaEventsAreStoredAsNotifications() {
-        new NotificationKafkaListener(repository)
-                .handleNotificationEvent(new NotificationEvent(7L, "PAYMENT_CREATED", "Payment done"));
+        when(repository.save(any(Notification.class))).thenAnswer(i -> i.getArgument(0));
+        new NotificationKafkaListener(service).handleNotificationEvent(new NotificationEvent(7L, "PAYMENT_PAID", "Payment done"));
 
         ArgumentCaptor<Notification> saved = ArgumentCaptor.forClass(Notification.class);
         verify(repository).save(saved.capture());
