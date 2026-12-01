@@ -13,7 +13,7 @@ spring:
         defer-datasource-initialization: true
         hibernate:
             ddl-auto: update
-        show-sql: true
+        show-sql: false   # SQL lines are not JSON; they cluttered the central logs
         properties:
             hibernate:
                 format_sql: true

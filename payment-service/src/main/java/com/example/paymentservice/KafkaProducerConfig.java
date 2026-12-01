@@ -37,6 +37,8 @@ public class KafkaProducerConfig {
 
     @Bean
     public KafkaTemplate<String, NotificationEvent> kafkaTemplate() {
-        return new KafkaTemplate<>(producerFactory());
+        KafkaTemplate<String, NotificationEvent> template = new KafkaTemplate<>(producerFactory());
+        template.setObservationEnabled(true);   // trace context in Kafka headers
+        return template;
     }
 }

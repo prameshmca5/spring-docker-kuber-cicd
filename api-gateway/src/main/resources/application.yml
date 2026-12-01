@@ -3,6 +3,8 @@ server:
     port: 8080
 
 spring:
+    reactor:
+        context-propagation: auto   # trace ids in logs on reactive threads
     application:
         name: api-gateway
     cloud:

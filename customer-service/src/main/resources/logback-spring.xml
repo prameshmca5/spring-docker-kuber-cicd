@@ -1,5 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <configuration>
+    <!-- logback can't read Spring properties directly; this exposes the app name. -->
+    <springProperty scope="context" name="APP_NAME" source="spring.application.name" defaultValue=""/>
     <include resource="org/springframework/boot/logging/logback/defaults.xml"/>
     <include resource="org/springframework/boot/logging/logback/console-appender.xml"/>
 
@@ -13,7 +15,7 @@
                     <pattern>
                         {
                         "severity": "%level",
-                        "service": "${spring.application.name:-}",
+                        "service": "${APP_NAME}",
                         "trace": "%X{traceId:-}",
                         "span": "%X{spanId:-}",
                         "pid": "${PID:-}",

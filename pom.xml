@@ -52,6 +52,14 @@
             <groupId>io.micrometer</groupId>
             <artifactId>micrometer-registry-prometheus</artifactId>
         </dependency>
+        <!-- Distributed tracing: one traceId per request, carried over HTTP,
+             Feign and Kafka (W3C traceparent) and written into every JSON log
+             line ("trace"), so central logging (Loki) can follow a request
+             through all services. No trace backend needed for the IDs. -->
+        <dependency>
+            <groupId>io.micrometer</groupId>
+            <artifactId>micrometer-tracing-bridge-brave</artifactId>
+        </dependency>
         <!-- JUnit 5, Mockito, AssertJ, MockMvc for every module's unit tests. -->
         <dependency>
             <groupId>org.springframework.boot</groupId>

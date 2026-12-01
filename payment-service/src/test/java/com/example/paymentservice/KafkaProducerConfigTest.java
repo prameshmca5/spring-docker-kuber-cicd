@@ -28,5 +28,6 @@ class KafkaProducerConfigTest {
                 .containsEntry(ProducerConfig.ACKS_CONFIG, "all")
                 .containsEntry(ProducerConfig.RETRIES_CONFIG, 3);
         assertThat(config.kafkaTemplate()).isNotNull();
+        assertThat(org.springframework.test.util.ReflectionTestUtils.getField(config.kafkaTemplate(), "observationEnabled")).isEqualTo(true);
     }
 }

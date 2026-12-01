@@ -13,7 +13,7 @@ spring:
     database-platform: org.hibernate.dialect.MySQL8Dialect
     hibernate:
       ddl-auto: update
-    show-sql: true
+    show-sql: false   # SQL lines are not JSON; they cluttered the central logs
     properties:
       hibernate:
         format_sql: true
@@ -21,6 +21,8 @@ spring:
         generate_statistics: false
   kafka:
     bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:localhost:9092}
+    listener:
+      observation-enabled: true   # continue the producer's trace
     consumer:
       group-id: notification-group
       auto-offset-reset: earliest

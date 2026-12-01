@@ -14,7 +14,7 @@
 //
 //   1 Checkout → 2 Detect changes → 3 Maven build + tests (backend) / Frontend tests → 4 SonarQube
 //   quality gate → 5 Build + push images → 6 Sign images → 7 Deploy SIT
-//   → 8 Smoke test SIT → 9 Clean up old images
+//   → 8 Smoke test SIT → 9 Central log check (ELK) → 10 Clean up old images
 //
 // This is the SIT level. OAT is a separate job, banking-oat (Jenkinsfile.oat),
 // started by hand: it promotes exactly the images SIT runs, without rebuilding.
@@ -295,7 +295,27 @@ MAVEN_MODULES=${env.MAVEN_MODULES}
       }
     }
 
-    stage('9 Clean up old images') {
+    // Central logging end to end (ELK): a real transfer's trace_id must reach
+    // Elasticsearch from every service on its path, and every Deployment must
+    // be shipping logs (scripts/log-check.sh). Warning only: a logging problem
+    // marks the stage unstable, it doesn't undo the deploy. Skipped when ELK
+    // isn't installed (scripts/elk.sh).
+    stage('9 Central log check') {
+      when { expression { has('DEPLOY_COMPONENTS') } }
+      steps {
+        catchError(buildResult: 'SUCCESS', stageResult: 'UNSTABLE', message: 'Central log check failed (warning only)') {
+          sh '''
+            if kubectl get elasticsearch logs -n logging >/dev/null 2>&1; then
+              ./scripts/log-check.sh sit
+            else
+              echo "ELK not installed (./scripts/elk.sh): skipped"
+            fi
+          '''
+        }
+      }
+    }
+
+    stage('10 Clean up old images') {
       when { expression { has('IMAGE_COMPONENTS') } }
       steps {
         // A cleanup problem marks the stage unstable (yellow) but doesn't fail the build.
