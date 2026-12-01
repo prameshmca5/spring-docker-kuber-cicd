@@ -4,6 +4,7 @@ import LandingPage from './components/LandingPage';
 import Login from './components/Login';
 import Register from './components/Register';
 import ProtectedRoute from './components/ProtectedRoute';
+import AdminRoute from './components/AdminRoute';
 import { AuthProvider } from './context/AuthContext';
 import AppLayout from './layout/AppLayout';
 import Dashboard from './pages/Dashboard';
@@ -42,8 +43,10 @@ function App() {
               <Route path="deposits" element={<Deposits />} />
               <Route path="loans" element={<Loans />} />
               <Route path="investments" element={<Investments />} />
-              <Route path="customers" element={<Customers />} />
-              <Route path="employees" element={<Employees />} />
+              <Route element={<AdminRoute />}>
+                <Route path="customers" element={<Customers />} />
+                <Route path="employees" element={<Employees />} />
+              </Route>
               <Route path="notifications" element={<Notifications />} />
               <Route path="settings" element={<Settings />} />
               <Route path="support" element={<Support />} />

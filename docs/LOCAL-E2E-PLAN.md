@@ -64,7 +64,13 @@ Kafka notifications to both customers); transaction-service `GET /api/v1/transac
 **Ownership:** the gateway verifies the JWT and forwards `X-User-Id` / `X-User-Role` (client copies are always stripped). account-service
 lists, opens and transfers from the caller's accounts only (another customer's account answers 404); transaction-service shows history
 for accounts the caller owns (asks account-service via Feign) and accepts `POST` only from inside the cluster (403 when it came through
-the gateway); notification-service returns only the caller's own notifications. Without `X-User-Id` these services answer 401.
+the gateway); payment-service lists, schedules and cancels payments of the caller's accounts only (owners from account-service);
+notification-service returns only the caller's own notifications. Without `X-User-Id` these services answer 401.
+**Admin role:** registration always gives `ROLE_USER`. Each environment has one bank admin, user `bankadmin`, password in Vault
+`secret/banking/<env>/auth` (`admin_password`; also `~/.config/banking-e2e/admin-<env>`), which auth-service creates or updates at startup
+(`APP_ADMIN_USERNAME` / `APP_ADMIN_PASSWORD`). customer-service and employee-service require `ROLE_ADMIN` (403 for customers);
+common-service master data is readable by all and changeable by admins only. The website shows the "Bank admin" menu (Customers,
+Employees) only to admins. The smoke test logs in as the admin and checks admin routes give 200 to it and 403 to a customer.
 
 **HTTPS / certificates:** a local root CA (`~/.config/banking-e2e/ca.crt` + `ca.key`, also in Vault `secret/ci/ca`, valid 10 years, made by
 `scripts/support-services.sh`) is loaded into cert-manager as the ClusterIssuer `banking-ca` (`./scripts/certificates.sh`). Every deploy

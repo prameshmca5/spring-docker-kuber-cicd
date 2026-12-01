@@ -3,7 +3,7 @@ import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-do
 import { Landmark, Bell, Search, Menu as MenuIcon, LogOut, Settings, User, AlertTriangle, MessageSquare, LifeBuoy } from 'lucide-react';
 import { AuthContext } from '../context/authContextObject';
 import BankingService from '../services/BankingService';
-import menu, { menuItems } from './menu';
+import { menuFor, isAdmin } from './menu';
 import { formatDate } from '../utils/format';
 
 // Signed-in shell: sidebar menu, top bar (search, notifications, profile),
@@ -42,8 +42,9 @@ const AppLayout = () => {
         return () => clearInterval(id);
     }, [user]);
 
+    const groups = menuFor(user);
     const matches = query.trim()
-        ? menuItems.filter((i) => i.label.toLowerCase().includes(query.trim().toLowerCase()))
+        ? groups.flatMap((g) => g.items).filter((i) => i.label.toLowerCase().includes(query.trim().toLowerCase()))
         : [];
     const name = user?.username || 'Guest';
     const toggle = (which) => setPanel((p) => (p === which ? null : which));
@@ -61,7 +62,7 @@ const AppLayout = () => {
                     CloudBank
                 </Link>
                 <nav className="cb-nav">
-                    {menu.map((g) => (
+                    {groups.map((g) => (
                         <div key={g.group}>
                             <div className="cb-nav-group">{g.group}</div>
                             {g.items.map((item) => {
@@ -136,7 +137,7 @@ const AppLayout = () => {
                                 <span className="cb-avatar">{user?.username ? user.username.charAt(0).toUpperCase() : <User size={18} />}</span>
                                 <span className="d-none d-md-block text-start lh-sm">
                                     <span className="d-block fw-semibold">{name}</span>
-                                    <span className="d-block text-muted-cb small">Customer ID {user?.userId ?? '-'}</span>
+                                    <span className="d-block text-muted-cb small">{isAdmin(user) ? 'Bank admin' : `Customer ID ${user?.userId ?? '-'}`}</span>
                                 </span>
                             </button>
                             {panel === 'profile' && (

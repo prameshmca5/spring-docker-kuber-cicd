@@ -25,7 +25,9 @@ describe('AppLayout', () => {
         vi.spyOn(BankingService, 'getNotifications').mockResolvedValue([]);
         renderLayout();
         expect(screen.getByText('Home page')).toBeInTheDocument();
-        for (const g of ['Overview', 'Banking', 'Grow your money', 'Bank admin', 'Account']) expect(screen.getByText(g)).toBeInTheDocument();
+        for (const g of ['Overview', 'Banking', 'Grow your money', 'Account']) expect(screen.getByText(g)).toBeInTheDocument();
+        expect(screen.queryByText('Bank admin')).not.toBeInTheDocument();       // customers don't see it
+        expect(screen.queryByRole('link', { name: /Customers/ })).not.toBeInTheDocument();
         expect(screen.getByRole('link', { name: /Transfers/ })).toHaveAttribute('href', '/dashboard/transfers');
         expect(screen.getByText('Offer')).toBeInTheDocument();
         expect(screen.getByText('alice')).toBeInTheDocument();
@@ -117,5 +119,14 @@ describe('AppLayout', () => {
         await userEvent.click(screen.getByRole('button', { name: 'Profile menu' }));
         await userEvent.click(screen.getAllByRole('link', { name: /Profile & Settings/ }).at(-1));
         expect(screen.getByText('Settings page')).toBeInTheDocument();
+    });
+
+    it('shows the Bank admin menu to admins', async () => {
+        vi.spyOn(BankingService, 'getNotifications').mockResolvedValue([]);
+        renderLayout({ user: { username: 'bankadmin', userId: 1, role: 'ROLE_ADMIN' } });
+        expect(screen.getAllByText('Bank admin').length).toBe(2);              // menu group + profile label
+        expect(screen.getByRole('link', { name: /Customers/ })).toHaveAttribute('href', '/dashboard/customers');
+        expect(screen.getByRole('link', { name: /Employees/ })).toBeInTheDocument();
+        await act(async () => {});
     });
 });

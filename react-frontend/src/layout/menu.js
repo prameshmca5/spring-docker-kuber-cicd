@@ -4,7 +4,8 @@ import {
 } from 'lucide-react';
 
 // The sidebar menu, grouped like an internet-banking portal. Also used by the
-// top bar's search ("go to ...").
+// top bar's search ("go to ..."). adminOnly groups need ROLE_ADMIN (the
+// services enforce it too; hiding them is only for a tidy menu).
 const menu = [
     { group: 'Overview', items: [
         { to: '/dashboard', label: 'Dashboard', icon: LayoutDashboard, end: true },
@@ -21,7 +22,7 @@ const menu = [
         { to: '/dashboard/loans', label: 'Loans', icon: HandCoins, badge: 'Offer' },
         { to: '/dashboard/investments', label: 'Investments', icon: TrendingUp },
     ] },
-    { group: 'Bank admin', items: [
+    { group: 'Bank admin', adminOnly: true, items: [
         { to: '/dashboard/customers', label: 'Customers', icon: UsersRound },
         { to: '/dashboard/employees', label: 'Employees', icon: Briefcase },
     ] },
@@ -32,5 +33,9 @@ const menu = [
     ] },
 ];
 
-export const menuItems = menu.flatMap((g) => g.items);
+export const isAdmin = (user) => user?.role === 'ROLE_ADMIN';
+
+// The groups this user may see (Bank admin only for ROLE_ADMIN).
+export const menuFor = (user) => menu.filter((g) => !g.adminOnly || isAdmin(user));
+
 export default menu;
