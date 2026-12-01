@@ -6,7 +6,8 @@
 #
 # Backend modules: analysed with the Sonar Maven plugin (-f <module>/pom.xml;
 #   it rejects -pl: "session does not declare a top level project"); run after
-#   ./mvnw verify for those modules (it needs target/classes and test results).
+#   ./mvnw verify for those modules (it needs target/classes, test results and
+#   JaCoCo's target/site/jacoco/jacoco.xml for coverage).
 # react-frontend: analysed with sonar-scanner (brew install sonar-scanner;
 #   the JS/TS analyser needs Node.js).
 # Each analysis waits for SonarQube's quality gate. Prints one line per

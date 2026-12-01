@@ -265,7 +265,10 @@ Start with steps 2, 6 and 8 only, then add the scanners one at a time. Set each 
 >   (`-f <module>/pom.xml`, after the Maven build), `react-frontend` with `sonar-scanner` (`brew install sonar-scanner`, needs Node.js).
 >   Each waits for the **Sonar way** quality gate. `SONAR_GATE = 'warn'` in the Jenkinsfile: a failed gate marks the stage unstable
 >   (yellow) and SIT still deploys; set it to `'block'` to stop the build once existing issues are fixed. Token: `~/.config/banking-e2e/sonar-token`.
->   No coverage yet (no JaCoCo); the "coverage on new code" condition only applies once coverage reports exist.
+>   **Coverage:** JaCoCo (root `pom.xml`, all modules) attaches to the unit tests and writes `target/site/jacoco/jacoco.xml` during
+>   `verify`; the Sonar Maven plugin imports it. Today only employee-service has a test (a context-load test: 6.8% of lines); modules
+>   without tests get no report. "Sonar way" requires 80% coverage on new code, so real code changes will turn stage 4 yellow until
+>   tests are written: that's what warning mode is for. The frontend has no test runner yet (no coverage).
 > - **What runs where:** the ConfigMap `release-record` in each namespace, one entry per component, `<tag> <digest>`:
 >   `kubectl get cm release-record -n sit -o yaml`. The build name shows the commit, the description the components.
 > - **Trigger:** Jenkins polls GitHub every 2 minutes, because GitHub can't reach this Mac for webhooks.
