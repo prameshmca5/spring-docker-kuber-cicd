@@ -47,7 +47,7 @@ The runner must live on the Mac: GitHub's cloud runners cannot reach a cluster o
 | Website | https://sit.banking.localhost, https://oat.banking.localhost (register, then log in; http redirects to https) |
 | Pipelines, test results | http://localhost:9090 → SIT: `banking-backend`, `banking-frontend`, `banking-infra`; OAT: `banking-oat`; daily `banking-cert-check` (log in with your Jenkins user) |
 | Certificates | `./scripts/cert-check.sh` (validity, days left), `kubectl get certificate -A` |
-| Central logs (ELK) | https://kibana.banking.localhost (user `elastic`, password `~/.config/banking-e2e/elastic-password`) → Discover → "Banking logs" |
+| Central logs (ELK) | https://kibana.banking.localhost (login `admin` / `admin`, or `elastic` with `~/.config/banking-e2e/elastic-password`) → Discover → "Banking logs" |
 | Sample data | `./scripts/seed-data.sh sit` (demo logins `ravi.kumar`, `priya.sharma`, `arjun.mehta`, `ananya.iyer`, `vikram.singh` / `Demo@12345`) |
 | SonarQube / Vault | http://localhost:9000 / http://localhost:8200/ui (token `root`) |
 | Cluster | `k9s -n sit`, `minikube dashboard`, `kubectl get pods -n sit` |

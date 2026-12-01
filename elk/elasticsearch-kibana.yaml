@@ -18,6 +18,13 @@ metadata:
   namespace: logging
 spec:
   version: 9.5.5
+  # Extra login for Kibana: admin / admin (superuser), from the Secret
+  # kibana-admin-user (file realm, bcrypt hash) made by scripts/elk.sh.
+  # A file-realm user, because Elasticsearch's user API refuses passwords
+  # shorter than 6 characters. The built-in elastic user stays as it is.
+  auth:
+    fileRealm:
+      - secretName: kibana-admin-user
   nodeSets:
     - name: default
       count: 1

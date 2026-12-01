@@ -4,8 +4,9 @@
 #
 #   ./scripts/elk.sh            # install or update (safe to re-run)
 #
-# Kibana: https://kibana.banking.localhost  user elastic, password in
-#   ~/.config/banking-e2e/elastic-password (and Vault secret/ci/elastic).
+# Kibana: https://kibana.banking.localhost  user admin / admin
+#   (KIBANA_ADMIN_PASSWORD to change it), or the built-in user elastic with the
+#   password in ~/.config/banking-e2e/elastic-password (Vault secret/ci/elastic).
 #   Discover → "Banking logs (service, level, trace)"; follow one request with
 #   trace_id : "<X-Trace-Id of the response>".
 # Needs scripts/certificates.sh (ClusterIssuer banking-ca) and scripts/ingress.sh.
@@ -23,6 +24,12 @@ helm repo add elastic https://helm.elastic.co --force-update >/dev/null
 helm upgrade --install elastic-operator elastic/eck-operator --version "$ECK_VERSION" \
   -n elastic-system --create-namespace --wait --timeout 5m >/dev/null
 kubectl create namespace "$NS" --dry-run=client -o yaml | kubectl apply -f - >/dev/null
+
+echo "=> Kibana login admin / admin (file realm, superuser)"
+KIBANA_ADMIN_PASSWORD="${KIBANA_ADMIN_PASSWORD:-admin}"
+HASH=$(htpasswd -nbBC 10 admin "$KIBANA_ADMIN_PASSWORD" | cut -d: -f2 | sed 's/^\$2y\$/$2a$/')
+kubectl -n "$NS" create secret generic kibana-admin-user --from-literal=users="admin:$HASH" \
+  --from-literal=users_roles="superuser:admin" --dry-run=client -o yaml | kubectl apply -f - >/dev/null
 
 echo "=> Elasticsearch + Kibana"
 for _ in $(seq 1 30); do kubectl apply -f "$ELK/elasticsearch-kibana.yaml" >/dev/null 2>&1 && break; sleep 5; done  # webhook warm-up
@@ -75,4 +82,4 @@ kubectl -n $NS wait certificate kibana-tls --for=condition=Ready --timeout=120s 
 echo ""
 kubectl -n $NS get elasticsearch,kibana,logstash,beat --no-headers 2>/dev/null | awk '{printf "   %-40s %s\n", $1, $2}'
 code=$(curl -s -o /dev/null -m 10 --cacert "$SECRETS/ca.crt" -w '%{http_code}' https://kibana.banking.localhost/login || true)
-echo "Kibana https://kibana.banking.localhost → $code   (user elastic, password in $PW_FILE)"
+echo "Kibana https://kibana.banking.localhost → $code   (admin / admin, or elastic / $PW_FILE)"
