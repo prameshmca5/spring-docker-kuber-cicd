@@ -1,56 +1,64 @@
 import React, { useContext, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { Send, CircleCheck, ShieldCheck } from 'lucide-react';
+import { Send, CircleCheck, ShieldCheck, ShieldAlert, Gauge } from 'lucide-react';
 import { AuthContext } from '../context/authContextObject';
 import BankingService from '../services/BankingService';
 import useAsync from '../hooks/useAsync';
 import PageHeader from '../layout/PageHeader';
 import { Loading, ErrorBox } from '../layout/Status';
-import { errorMessage, formatCurrency, maskNumber, titleCase } from '../utils/format';
+import { errorDetails, errorMessage, formatCurrency, formatDate, maskNumber, newKey, titleCase } from '../utils/format';
+import { LIMITS } from '../utils/finance';
 
 const empty = { fromAccountId: '', toAccountNumber: '', amount: '', description: '' };
 
 const Transfers = () => {
     const { user } = useContext(AuthContext);
-    const { loading, error, data: accounts, reload } = useAsync(() => BankingService.getAccounts(user?.userId), String(user?.userId));
+    const { loading, error, data, reload } = useAsync(async () => ({
+        accounts: await BankingService.getAccounts(user?.userId),
+        history: await BankingService.getTransferHistory(20),
+    }), String(user?.userId));
     const [form, setForm] = useState(empty);
     const [step, setStep] = useState('edit'); // edit → review → done
     const [busy, setBusy] = useState(false);
-    const [problem, setProblem] = useState('');
+    const [problem, setProblem] = useState(null); // { text, reasons[] }
     const [receipt, setReceipt] = useState(null);
+    const [key, setKey] = useState(null);
 
     if (loading) return <Loading />;
     if (error) return <ErrorBox message={error} />;
 
+    const { accounts, history } = data;
     const from = accounts.find((a) => String(a.id) === String(form.fromAccountId)) || accounts[0];
     const set = (k) => (e) => setForm({ ...form, [k]: e.target.value });
 
     const review = (e) => {
         e.preventDefault();
-        setProblem('');
+        setProblem(null);
         if (Number(form.amount) > (from?.balance ?? 0)) {
-            setProblem(`Amount is more than the available balance (${formatCurrency(from?.balance)}).`);
+            setProblem({ text: `Amount is more than the available balance (${formatCurrency(from?.balance)}).`, reasons: [] });
             return;
         }
+        setKey(newKey());           // one key per confirmed transfer; a retry reuses it
         setStep('review');
     };
 
     const send = async () => {
         setBusy(true);
-        setProblem('');
+        setProblem(null);
         try {
             const updated = await BankingService.transfer({
                 fromAccountId: from.id,
                 toAccountNumber: form.toAccountNumber.trim(),
                 amount: Number(form.amount),
                 description: form.description.trim() || null,
-            });
+            }, key);
             setReceipt({ ...form, from: from.accountNumber, balance: updated.balance });
             setStep('done');
             reload();
         } catch (err) {
-            setProblem(errorMessage(err, 'The transfer failed. No money was moved.'));
+            setProblem({ text: errorMessage(err, 'The transfer failed. No money was moved.'), reasons: errorDetails(err) });
             setStep('edit');
+            if (err?.response?.status === 422) reload();     // a blocked attempt now shows in the history
         } finally {
             setBusy(false);
         }
@@ -64,16 +72,24 @@ const Transfers = () => {
             </>
         );
     }
+    const limits = LIMITS[from.accountType] || LIMITS.SAVINGS;
 
     return (
         <>
             <PageHeader title="Transfers" subtitle="Send money to any CloudBank account, instantly" />
             <div className="row g-4">
-                <div className="col-12 col-lg-7">
+                <div className="col-12 col-lg-7 d-flex flex-column gap-4">
                     <div className="cb-card">
                         <div className="cb-card-head"><h2>{step === 'done' ? 'Transfer complete' : 'New transfer'}</h2></div>
                         <div className="cb-card-body">
-                            {problem && <div className="alert alert-danger" role="alert">{problem}</div>}
+                            {problem && (
+                                <div className="alert alert-danger" role="alert">
+                                    <div className="fw-semibold">{problem.text}</div>
+                                    {problem.reasons.length > 0 && (
+                                        <ul className="mb-0 mt-1 small">{problem.reasons.map((r) => <li key={r}>{r}</li>)}</ul>
+                                    )}
+                                </div>
+                            )}
 
                             {step === 'edit' && (
                                 <form onSubmit={review} aria-label="Transfer form">
@@ -135,14 +151,46 @@ const Transfers = () => {
                             )}
                         </div>
                     </div>
+
+                    <div className="cb-card">
+                        <div className="cb-card-head"><h2>Recent transfers</h2></div>
+                        {history.length === 0 ? <div className="cb-empty">No transfers yet.</div> : (
+                            <table className="table cb-table" aria-label="Recent transfers">
+                                <tbody>
+                                    {history.map((m) => (
+                                        <tr key={m.id}>
+                                            <td>
+                                                <div className="fw-semibold">{m.kind === 'TRANSFER' ? `To ${m.toAccountNumber}` : titleCase(m.kind)}
+                                                    {m.description ? <span className="text-muted-cb fw-normal"> · {m.description}</span> : null}</div>
+                                                <div className="text-muted-cb small">{formatDate(m.createdAt, true)}</div>
+                                                {m.reasons.length > 0 && <div className="small text-debit">{m.reasons.join('; ')}</div>}
+                                            </td>
+                                            <td><span className={`cb-pill ${m.status === 'BLOCKED' ? 'warn' : ''}`}>{titleCase(m.status)}</span></td>
+                                            <td className="text-end fw-bold">{formatCurrency(m.amount)}</td>
+                                        </tr>
+                                    ))}
+                                </tbody>
+                            </table>
+                        )}
+                    </div>
                 </div>
                 <div className="col-12 col-lg-5 d-flex flex-column gap-4">
+                    <div className="cb-card cb-card-body">
+                        <div className="d-flex gap-3">
+                            <span className="cb-stat-icon"><Gauge size={20} /></span>
+                            <div>
+                                <div className="fw-semibold">Limits for this {titleCase(from.accountType).toLowerCase()} account</div>
+                                <div className="small">Per transfer {formatCurrency(limits.perTransfer, { short: true })} · per day {formatCurrency(limits.daily, { short: true })}</div>
+                                <div className="text-muted-cb small">First transfer to a new payee: up to ₹50,000.</div>
+                            </div>
+                        </div>
+                    </div>
                     <div className="cb-card cb-card-body">
                         <div className="d-flex gap-3">
                             <span className="cb-stat-icon"><ShieldCheck size={20} /></span>
                             <div>
                                 <div className="fw-semibold">Safe transfers</div>
-                                <div className="text-muted-cb small">Check the account number before you confirm. Transfers are instant and both sides get a notification.</div>
+                                <div className="text-muted-cb small">Check the account number before you confirm. Unusual transfers are blocked and shown here with the reason; nothing is debited.</div>
                             </div>
                         </div>
                     </div>
@@ -157,6 +205,9 @@ const Transfers = () => {
                             ))}
                         </div>
                     </div>
+                    {history.some((m) => m.status === 'BLOCKED') && (
+                        <div className="cb-card cb-card-body small d-flex gap-2"><ShieldAlert size={18} className="text-warning" />Blocked transfers moved no money.</div>
+                    )}
                 </div>
             </div>
         </>

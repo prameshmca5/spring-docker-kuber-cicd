@@ -83,7 +83,7 @@ public class MoneyMovement {
         Movement done = movements.save(new Movement(reference, Movement.Kind.TRANSFER, Movement.Status.COMPLETED, customerId,
                 from, to, null, amount, note, List.of()));
         String suffix = note == null ? "" : " - " + note;
-        events.ledger(LedgerPosting.transfer(reference, from, to, amount, "Transfer " + from.getAccountNumber() + " → "
+        events.postToLedger(LedgerPosting.transfer(reference, from, to, amount, "Transfer " + from.getAccountNumber() + " → "
                 + to.getAccountNumber() + suffix));
         events.notify(Events.TRANSACTION_CREATED, customerId, "TRANSFER_SENT",
                 String.format(Locale.ROOT, "%.2f sent to %s", amount, to.getAccountNumber()));
@@ -111,7 +111,7 @@ public class MoneyMovement {
         accounts.save(from);
         Movement done = movements.save(new Movement(reference, Movement.Kind.BILL_PAYMENT, Movement.Status.COMPLETED, customerId,
                 from, null, description, amount, description, List.of()));
-        events.ledger(LedgerPosting.billPayment(reference, from, amount, description));
+        events.postToLedger(LedgerPosting.billPayment(reference, from, amount, description));
         log.info("Bill payment {} of {} debited from {}", reference, amount, from.getAccountNumber());
         return done;
     }

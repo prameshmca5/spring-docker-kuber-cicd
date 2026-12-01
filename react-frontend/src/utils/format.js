@@ -24,6 +24,14 @@ export const titleCase = (value) =>
 export const errorMessage = (err, fallback = 'Something went wrong. Please try again.') =>
     err?.response?.data?.message || (typeof err?.response?.data === 'string' && err.response.data) || fallback;
 
+// The reasons the bank gave (ApiError.details), e.g. why a transfer was blocked.
+export const errorDetails = (err) => (Array.isArray(err?.response?.data?.details) ? err.response.data.details : []);
+
+// A fresh idempotency key (crypto.randomUUID where available).
+export const newKey = () => (globalThis.crypto?.randomUUID
+    ? globalThis.crypto.randomUUID()
+    : `k-${Date.now()}-${Math.random().toString(36).slice(2)}`);
+
 export const greeting = (date = new Date()) => {
     const h = date.getHours();
     if (h < 12) return 'Good morning';

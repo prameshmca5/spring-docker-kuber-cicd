@@ -20,7 +20,7 @@ public class Events {
         this.outbox = outbox;
     }
 
-    public void ledger(LedgerPosting posting) {
+    public void postToLedger(LedgerPosting posting) {
         outbox.publish(LEDGER, posting.journalId(), posting);
     }
 

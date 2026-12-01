@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
-import { formatCurrency, formatDate, maskNumber, titleCase, errorMessage, greeting } from './format';
-import { emi, fdMaturity, round2 } from './finance';
+import { formatCurrency, formatDate, maskNumber, titleCase, errorMessage, errorDetails, newKey, greeting } from './format';
+import { emi, fdMaturity, round2, LIMITS } from './finance';
 import { spendingByMonth, toCsv } from './insights';
 
 describe('format', () => {
@@ -24,6 +24,22 @@ describe('format', () => {
         expect(errorMessage({ response: { data: 'Plain text' } })).toBe('Plain text');
         expect(errorMessage(new Error('x'), 'Fallback')).toBe('Fallback');
         expect(errorMessage(undefined)).toBe('Something went wrong. Please try again.');
+    });
+
+    it('reads the bank\'s reasons and makes idempotency keys', () => {
+        expect(errorDetails({ response: { data: { details: ['a', 'b'] } } })).toEqual(['a', 'b']);
+        expect(errorDetails(new Error('x'))).toEqual([]);
+        const a = newKey(); const b = newKey();
+        expect(a).not.toEqual(b);
+        expect(a.length).toBeGreaterThan(8);
+        const saved = globalThis.crypto.randomUUID;
+        try {
+            Object.defineProperty(globalThis.crypto, 'randomUUID', { value: undefined, configurable: true });
+            expect(newKey()).toMatch(/^k-\d+-/);
+        } finally {
+            Object.defineProperty(globalThis.crypto, 'randomUUID', { value: saved, configurable: true });
+        }
+        expect(LIMITS.CURRENT.daily).toBe(1000000);
     });
 
     it('greets by time of day', () => {

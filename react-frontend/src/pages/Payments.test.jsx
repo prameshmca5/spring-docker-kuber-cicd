@@ -1,6 +1,6 @@
 import React from 'react';
 import { describe, it, expect, vi } from 'vitest';
-import { screen } from '@testing-library/react';
+import { screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import Payments from './Payments';
 import BankingService from '../services/BankingService';
@@ -9,24 +9,34 @@ import { user, accounts } from '../test/fixtures';
 
 const renderPage = () => renderWithAuth(<Payments />, { path: '/p', auth: { user } });
 const payments = [
-    { id: 4, accountId: 1, amount: 1200, status: 'SCHEDULED' },
-    { id: 5, accountId: 99, amount: 1, status: 'SCHEDULED' },     // someone else's
-    { id: 6, accountId: 2, amount: 300, status: 'COMPLETED' },
+    { id: 6, accountId: 2, amount: 300, status: 'PAID', billerName: 'Broadband', paidAt: '2026-12-01T10:00:00', dueDate: '2026-12-01' },
+    { id: 5, accountId: 1, amount: 99999, status: 'FAILED', billerName: 'Insurance', failureReason: 'Insufficient funds', dueDate: '2026-12-01' },
+    { id: 4, accountId: 1, amount: 1200, status: 'SCHEDULED', billerName: 'Electricity', dueDate: '2026-12-20' },
+    { id: 3, accountId: 1, amount: 5, status: 'CANCELLED', billerName: null, dueDate: null },
 ];
+const load = (p = payments) => {
+    vi.spyOn(BankingService, 'getAccounts').mockResolvedValue(accounts);
+    return vi.spyOn(BankingService, 'getPayments').mockResolvedValue(p);
+};
 
 describe('Payments', () => {
-    it('shows only this customer\'s payments, newest first', async () => {
-        vi.spyOn(BankingService, 'getAccounts').mockResolvedValue(accounts);
-        vi.spyOn(BankingService, 'getPayments').mockResolvedValue(payments);
+    it('shows each payment with its status, failure reason and due or paid date', async () => {
+        load();
         renderPage();
-        const rows = await screen.findAllByText(/Payment #/);
-        expect(rows.map((r) => r.textContent)).toEqual(['Payment #6', 'Payment #4']);
-        expect(screen.getByText('Completed')).toBeInTheDocument();
+        const table = await screen.findByRole('table', { name: 'Your payments' });
+        expect(within(table).getByText('Broadband')).toBeInTheDocument();
+        expect(screen.getByText('Paid')).toBeInTheDocument();
+        expect(screen.getByText('Insufficient funds')).toBeInTheDocument();
+        expect(screen.getByText('Scheduled')).toBeInTheDocument();
+        expect(screen.getByText('Cancelled')).toBeInTheDocument();
+        expect(screen.getByText('Payment #3')).toBeInTheDocument();
+        expect(screen.getByText(/due 20 Dec 2026/)).toBeInTheDocument();
+        expect(screen.getByText(/paid 01 Dec 2026/)).toBeInTheDocument();
+        expect(screen.getAllByRole('button', { name: /Cancel payment/ })).toHaveLength(1);   // only scheduled ones
     });
 
-    it('schedules a bill payment for the chosen biller and account', async () => {
-        vi.spyOn(BankingService, 'getAccounts').mockResolvedValue(accounts);
-        vi.spyOn(BankingService, 'getPayments').mockResolvedValue([]);
+    it('schedules a bill for the chosen biller, account and date', async () => {
+        const get = load([]);
         const create = vi.spyOn(BankingService, 'createPayment').mockResolvedValue({ id: 9 });
         renderPage();
         const ue = userEvent.setup();
@@ -35,13 +45,34 @@ describe('Payments', () => {
         await ue.selectOptions(screen.getByLabelText('Pay from'), '2');
         await ue.type(screen.getByLabelText('Amount (₹)'), '399');
         await ue.click(screen.getByRole('button', { name: 'Pay Mobile Recharge' }));
-        expect(create).toHaveBeenCalledWith({ accountId: 2, amount: 399, status: 'SCHEDULED' });
-        expect(await screen.findByRole('alert')).toHaveTextContent('Mobile Recharge payment of ₹399.00 scheduled from CB0000000002.');
+        expect(create).toHaveBeenCalledWith({ accountId: 2, amount: 399, billerId: 'mobile', billerName: 'Mobile Recharge',
+            dueDate: new Date().toLocaleDateString('en-CA') });
+        expect(await screen.findByRole('alert')).toHaveTextContent('Mobile Recharge payment of ₹399.00 from CB0000000002 will be paid today.');
+        expect(get).toHaveBeenCalledTimes(2);
+
+        await ue.clear(screen.getByLabelText('Pay on'));
+        await ue.type(screen.getByLabelText('Pay on'), '2099-01-15');
+        await ue.type(screen.getByLabelText('Amount (₹)'), '10');
+        await ue.click(screen.getByRole('button', { name: 'Pay Mobile Recharge' }));
+        expect(await screen.findByText(/will be paid on 15 Jan 2099/)).toBeInTheDocument();
     });
 
-    it('reports a failed payment', async () => {
-        vi.spyOn(BankingService, 'getAccounts').mockResolvedValue(accounts);
-        vi.spyOn(BankingService, 'getPayments').mockResolvedValue([]);
+    it('cancels a scheduled payment, and reports failures', async () => {
+        const get = load();
+        const cancel = vi.spyOn(BankingService, 'cancelPayment').mockResolvedValueOnce({}).mockRejectedValueOnce(
+            { response: { data: { message: 'Only scheduled payments can be cancelled (this one is PAID)' } } });
+        renderPage();
+        const ue = userEvent.setup();
+        await ue.click(await screen.findByRole('button', { name: 'Cancel payment 4' }));
+        expect(cancel).toHaveBeenCalledWith(4);
+        expect(await screen.findByRole('alert')).toHaveTextContent('Payment #4 cancelled.');
+        expect(get).toHaveBeenCalledTimes(2);
+        await ue.click(await screen.findByRole('button', { name: 'Cancel payment 4' }));
+        expect(await screen.findByText(/Only scheduled payments can be cancelled/)).toBeInTheDocument();
+    });
+
+    it('reports a payment that could not be scheduled', async () => {
+        load([]);
         vi.spyOn(BankingService, 'createPayment').mockRejectedValue(new Error('x'));
         renderPage();
         const ue = userEvent.setup();

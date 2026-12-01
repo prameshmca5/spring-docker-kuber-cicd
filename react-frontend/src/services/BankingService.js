@@ -8,7 +8,11 @@ const BankingService = {
     // account-service
     getAccounts: (customerId) => data(axios.get('/api/v1/accounts', { params: { customerId } })),
     openAccount: (request) => data(axios.post('/api/v1/accounts', request)),
-    transfer: (request) => data(axios.post('/api/v1/accounts/transfer', request)),
+    // idempotencyKey: one per transfer the user confirms, reused if the same
+    // request is retried, so a retry can never move the money twice.
+    transfer: (request, idempotencyKey) => data(axios.post('/api/v1/accounts/transfer', request,
+        idempotencyKey ? { headers: { 'Idempotency-Key': idempotencyKey } } : undefined)),
+    getTransferHistory: (limit = 50) => data(axios.get('/api/v1/accounts/transfers', { params: { limit } })),
 
     // transaction-service (history of several accounts, newest first)
     getTransactions: (accountIds) => (accountIds.length === 0
@@ -22,6 +26,10 @@ const BankingService = {
     // payment-service
     getPayments: () => data(axios.get('/api/v1/payments')),
     createPayment: (request) => data(axios.post('/api/v1/payments', request)),
+    cancelPayment: (id) => data(axios.delete(`/api/v1/payments/${id}`)),
+
+    // transaction-service ledger (bank admins only)
+    getReconciliation: () => data(axios.get('/api/v1/ledger/reconciliation')),
 
     // notification-service
     getNotifications: (customerId) => data(axios.get(`/api/v1/notifications/${customerId}`)),

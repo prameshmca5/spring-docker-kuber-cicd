@@ -109,6 +109,7 @@ public class LedgerService {
 
     /** Hourly check; differences are logged as ERROR, so ELK and the log check show them. */
     @Scheduled(initialDelayString = "PT2M", fixedDelayString = "PT1H")
+    @Transactional(readOnly = true)   // reconcile() is called directly (no proxy), so the transaction starts here
     public void scheduledReconciliation() {
         try {
             Reconciliation r = reconcile();

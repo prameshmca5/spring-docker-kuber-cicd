@@ -58,7 +58,7 @@ public class AccountService {
             String reference = "DEP-" + UUID.randomUUID();
             movements.save(new Movement(reference, Movement.Kind.DEPOSIT, Movement.Status.COMPLETED, caller.id(), null, account,
                     null, initialDeposit, "Opening deposit", List.of()));
-            events.ledger(LedgerPosting.deposit(reference, account, initialDeposit, "Opening deposit"));
+            events.postToLedger(LedgerPosting.deposit(reference, account, initialDeposit, "Opening deposit"));
         }
         events.notify(Events.ACCOUNT_CREATED, caller.id(), "ACCOUNT_CREATED",
                 String.format(Locale.ROOT, "Your %s account %s is open", type.name().toLowerCase(Locale.ROOT), account.getAccountNumber()));

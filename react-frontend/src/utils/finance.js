@@ -17,3 +17,10 @@ export const fdMaturity = (principal, annualRatePct, months) => {
 };
 
 export const round2 = (x) => Math.round(x * 100) / 100;
+
+// Same limits account-service enforces (domain/AccountType.java), shown up front.
+export const LIMITS = {
+    SAVINGS: { perTransfer: 100000, daily: 200000 },
+    SALARY: { perTransfer: 100000, daily: 200000 },
+    CURRENT: { perTransfer: 500000, daily: 1000000 },
+};

@@ -1,6 +1,6 @@
 import {
     LayoutDashboard, Wallet, ArrowLeftRight, Receipt, FileText, CreditCard, PiggyBank, HandCoins, TrendingUp,
-    UsersRound, Briefcase, Bell, Settings, LifeBuoy,
+    UsersRound, Briefcase, Bell, Settings, LifeBuoy, Scale,
 } from 'lucide-react';
 
 // The sidebar menu, grouped like an internet-banking portal. Also used by the
@@ -25,6 +25,7 @@ const menu = [
     { group: 'Bank admin', adminOnly: true, items: [
         { to: '/dashboard/customers', label: 'Customers', icon: UsersRound },
         { to: '/dashboard/employees', label: 'Employees', icon: Briefcase },
+        { to: '/dashboard/ledger', label: 'Ledger health', icon: Scale },
     ] },
     { group: 'Account', items: [
         { to: '/dashboard/notifications', label: 'Notifications', icon: Bell },

@@ -21,6 +21,7 @@ import Employees from './pages/Employees';
 import Notifications from './pages/Notifications';
 import Settings from './pages/Settings';
 import Support from './pages/Support';
+import LedgerHealth from './pages/LedgerHealth';
 import './App.css';
 
 function App() {
@@ -46,6 +47,7 @@ function App() {
               <Route element={<AdminRoute />}>
                 <Route path="customers" element={<Customers />} />
                 <Route path="employees" element={<Employees />} />
+                <Route path="ledger" element={<LedgerHealth />} />
               </Route>
               <Route path="notifications" element={<Notifications />} />
               <Route path="settings" element={<Settings />} />

@@ -44,11 +44,20 @@ describe('BankingService', () => {
         expect(await BankingService.openAccount({ a: 1 })).toEqual({ id: 1 });
         expect(post).toHaveBeenLastCalledWith('/api/v1/accounts', { a: 1 });
         await BankingService.transfer({ t: 1 });
-        expect(post).toHaveBeenLastCalledWith('/api/v1/accounts/transfer', { t: 1 });
+        expect(post).toHaveBeenLastCalledWith('/api/v1/accounts/transfer', { t: 1 }, undefined);
         await BankingService.createCustomer({ c: 1 });
         expect(post).toHaveBeenLastCalledWith('/api/v1/customers', { c: 1 });
         await BankingService.createPayment({ p: 1 });
         expect(post).toHaveBeenLastCalledWith('/api/v1/payments', { p: 1 });
+        await BankingService.transfer({ t: 2 }, 'key-1');
+        expect(post).toHaveBeenLastCalledWith('/api/v1/accounts/transfer', { t: 2 }, { headers: { 'Idempotency-Key': 'key-1' } });
+        await BankingService.getTransferHistory();
+        expect(get).toHaveBeenLastCalledWith('/api/v1/accounts/transfers', { params: { limit: 50 } });
+        await BankingService.getReconciliation();
+        expect(get).toHaveBeenLastCalledWith('/api/v1/ledger/reconciliation');
+        const del = vi.spyOn(axios, 'delete').mockResolvedValue({ data: {} });
+        await BankingService.cancelPayment(4);
+        expect(del).toHaveBeenCalledWith('/api/v1/payments/4');
     });
 
     it('skips the call for no accounts', async () => {
