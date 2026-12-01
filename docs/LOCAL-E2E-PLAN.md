@@ -269,7 +269,9 @@ Start with steps 2, 6 and 8 only, then add the scanners one at a time. Set each 
 > - **Concurrency:** the `deploy-sit`, `deploy-oat` and `registry` locks are shared by all jobs, so one deploy per environment at a time.
 >   Within a job, milestones make the newest build win: an older build still waiting for its turn, or for approval, is aborted once a newer
 >   one passes the same point. A deploy that has started is never interrupted.
-> - **OAT later / roll back:** on an aborted or older build, **Restart from Stage** → `9 Approve OAT` (or `6 Deploy SIT`) reuses that build's
+> - **No executor while waiting:** stages 1–8 run in one workspace ("Build and SIT"), 10–11 in another ("OAT"), and the approval between them
+>   holds no executor or workspace. Otherwise waiting builds block polling (the folder filter needs the workspace) and every other build.
+> - **OAT later / roll back:** on an aborted or older build, **Restart from Stage** → `9 Approve OAT` reuses that build's
 >   commit, components and signed images without rebuilding (the plan is kept with `preserveStashes`). Restarting from stage 10 would skip
 >   the approval. Only the newest 2 distinct images of each service are kept. Or run the playbook with the build's tag and components.
 

@@ -33,9 +33,11 @@
 // three jobs, so only one deploy per environment runs at a time. Within a job,
 // milestones make the newest build win; a deploy that started is never stopped.
 //
+// Stages 1-8 run in one workspace ("Build and SIT"), 10-11 in another ("OAT");
+// the approval between them holds no executor.
 // OAT later: if stage 9 was aborted, open that build → "Restart from Stage" →
-// 9 Approve OAT. Roll back: restart an older build from "6 Deploy SIT" or
-// "9 Approve OAT" (while its images are still kept), or run the playbook.
+// 9 Approve OAT. Roll back: restart an older build from "9 Approve OAT"
+// (while its images are still kept), or run the playbook with its tag.
 
 List backendComponents() {
   return ['discovery-server', 'api-gateway', 'account-service', 'customer-service',
@@ -76,11 +78,12 @@ List changedComponents(String group, List files) {
 // from the stash stage 2 saved (options: preserveStashes).
 def loadPlan() {
   if (env.DEPLOY_COMPONENTS) { return }
-  checkout scm
-  unstash 'plan'
-  for (line in readFile('deploy-plan.txt').trim().tokenize('\n')) {
-    int i = line.indexOf('=')
-    env."${line.substring(0, i)}" = line.substring(i + 1)
+  node {
+    unstash 'plan'
+    for (line in readFile('deploy-plan.txt').trim().tokenize('\n')) {
+      int i = line.indexOf('=')
+      env."${line.substring(0, i)}" = line.substring(i + 1)
+    }
   }
   echo "Restarted build: ${env.DEPLOY_COMPONENTS} @ ${env.IMAGE_TAG}"
 }
@@ -92,13 +95,19 @@ boolean has(String name) {
 
 def deploy(String envName, String tagArgs) {
   loadPlan()
+  // The OAT stages get a fresh workspace after the approval wait; the
+  // build's own commit is checked out again (scm is pinned to it).
+  if (!fileExists('ansible/deploy.yml')) { checkout scm }
   dir('ansible') {
     sh "ansible-playbook deploy.yml -e env=${envName} -e tag=${env.IMAGE_TAG} -e components=${env.DEPLOY_COMPONENTS} ${tagArgs}"
   }
 }
 
 pipeline {
-  agent any
+  // No agent for the whole run: stages 1-8 and 10-11 each take one
+  // workspace, and the OAT approval in between holds no executor or
+  // workspace (otherwise waiting builds block polling and other builds).
+  agent none
 
   options {
     timestamps()
@@ -124,6 +133,9 @@ pipeline {
   }
 
   stages {
+   stage('Build and SIT') {
+    agent any
+    stages {
     stage('1 Checkout') {
       steps {
         script {
@@ -259,6 +271,9 @@ MAVEN_MODULES=${env.MAVEN_MODULES}
       }
     }
 
+    }
+   }
+
     stage('9 Approve OAT') {
       when { expression { has('DEPLOY_COMPONENTS') } }
       steps {
@@ -270,8 +285,14 @@ MAVEN_MODULES=${env.MAVEN_MODULES}
       }
     }
 
+   stage('OAT') {
+    when {
+      beforeAgent true
+      expression { has('DEPLOY_COMPONENTS') }
+    }
+    agent any
+    stages {
     stage('10 Deploy OAT') {
-      when { expression { has('DEPLOY_COMPONENTS') } }
       steps {
         lock(resource: 'deploy-oat', inversePrecedence: true) {
           milestone(4)
@@ -284,7 +305,6 @@ MAVEN_MODULES=${env.MAVEN_MODULES}
     }
 
     stage('11 Smoke test OAT') {
-      when { expression { has('DEPLOY_COMPONENTS') } }
       steps {
         lock(resource: 'deploy-oat', inversePrecedence: true) {
           milestone(5)
@@ -292,5 +312,7 @@ MAVEN_MODULES=${env.MAVEN_MODULES}
         }
       }
     }
+    }
+   }
   }
 }
