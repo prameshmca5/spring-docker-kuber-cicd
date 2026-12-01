@@ -78,6 +78,10 @@ for _ in $(seq 1 60); do "${KB[@]}" -f "http://127.0.0.1:$KB_PORT/api/status" >/
 "${KB[@]}" -o /dev/null -X POST "http://127.0.0.1:$KB_PORT/api/data_views/default" -H 'Content-Type: application/json' \
   -d '{"data_view_id":"banking-logs","force":true}'
 
+# Kibana's Logs / Observability pages read only logs-* by default: add ours.
+"${KB[@]}" -o /dev/null -X POST "http://127.0.0.1:$KB_PORT/api/kibana/settings" -H 'Content-Type: application/json' \
+  -d '{"changes":{"observability:logSources":["logstash-banking-*","logs-*-*","logs-*","filebeat-*"],"defaultIndex":"banking-logs"}}'
+
 kubectl -n $NS wait certificate kibana-tls --for=condition=Ready --timeout=120s >/dev/null
 echo ""
 kubectl -n $NS get elasticsearch,kibana,logstash,beat --no-headers 2>/dev/null | awk '{printf "   %-40s %s\n", $1, $2}'
