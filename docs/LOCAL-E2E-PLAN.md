@@ -48,6 +48,7 @@ The runner must live on the Mac: GitHub's cloud runners cannot reach a cluster o
 | Pipelines, test results | http://localhost:9090 → SIT: `banking-backend`, `banking-frontend`, `banking-infra`; OAT: `banking-oat`; daily `banking-cert-check` (log in with your Jenkins user) |
 | Certificates | `./scripts/cert-check.sh` (validity, days left), `kubectl get certificate -A` |
 | Central logs (ELK) | https://kibana.banking.localhost (login `admin` / `admin`, or `elastic` with `~/.config/banking-e2e/elastic-password`) → Discover → "Banking logs" |
+| Code in your IDE on SIT data | `./scripts/dev-connect.sh sit`, then VS Code → Run and Debug → "Local: <service> (SIT data)" |
 | Sample data | `./scripts/seed-data.sh sit` (demo logins `ravi.kumar`, `priya.sharma`, `arjun.mehta`, `ananya.iyer`, `vikram.singh` / `Demo@12345`) |
 | SonarQube / Vault | http://localhost:9000 / http://localhost:8200/ui (token `root`) |
 | Cluster | `k9s -n sit`, `minikube dashboard`, `kubectl get pods -n sit` |
@@ -55,6 +56,40 @@ The runner must live on the Mac: GitHub's cloud runners cannot reach a cluster o
 `*.localhost` names resolve to the Mac itself (no `/etc/hosts` entries). The `ingress-forward` container passes the Mac's ports 80 and 443 to the
 minikube ingress controller, which picks the environment's frontend by host name. The frontend's nginx serves the React app and proxies
 `/api/` to that environment's api-gateway.
+
+**Local development against SIT:** `./scripts/dev-connect.sh sit` (leave it running) forwards SIT's MySQL to `localhost:13306`,
+Postgres to `localhost:15432`, Kafka to `localhost:9092` and every service to `localhost:180xx`, and writes git-ignored
+`.env.local/<service>.env` with the database URL and credentials from Vault. VS Code's launch configurations ("Local: <service> (SIT
+data)", `.vscode/launch.json`) start a service with Spring profile `local` (`dev/application-local.yml`): no Eureka registration, Feign
+calls to the forwarded SIT services, plain-text logs. IntelliJ: use the env file (EnvFile plugin) and the same program argument
+`--spring.config.additional-location=optional:file:dev/`. Database view in the IDE: the MySQL/Postgres details the script prints. Kafka
+from the Mac needs `127.0.0.1 kafka.sit.svc.cluster.local` in `/etc/hosts` (the script prints the line). Changes you make locally are real
+SIT data. Call a local service as a signed-in user with the gateway's header, e.g. `curl -H 'X-User-Id: 42' localhost:8081/api/v1/accounts`.
+
+**Architecture:** business services share the library **`banking-platform`** (root module, auto-configured): one error body
+(`ApiError`: status, message, details, path, traceId), `Caller` (the gateway's `X-User-Id` / `X-User-Role`) as a controller parameter,
+admin-only paths by configuration (`platform.security.admin-paths` / `admin-write-paths`), the **transactional outbox**
+(`platform.outbox.enabled`: Kafka events are stored in the same commit as the change and relayed afterwards, carrying the request's
+`traceparent`), **Idempotency-Key** support (`platform.idempotency.enabled`: a repeated request returns the stored first response), and
+Resilience4j defaults for Feign (circuit breaker, time limits; 404/409/422 don't count as failures). Services are layered `api`
+(controllers, DTOs) → `application` (use cases) → `domain` (model and rules, no Spring logic) → `infrastructure` (JPA, Kafka, Feign);
+employee-service keeps its older controller/service/repository layering. A change under `banking-platform/` rebuilds every service.
+
+**Banking logic:**
+- **Double-entry ledger** (transaction-service): account-service publishes a balanced journal for every money movement (topic
+  `ledger.postings`, through the outbox); the ledger rejects unbalanced journals and posts each journal id once. Customer accounts are
+  liabilities (DEBIT lowers, CREDIT raises); external sides are `EXTERNAL:CASH` (deposits) and `EXTERNAL:BILLERS` (bill payments). The
+  Transactions page reads the ledger; pre-ledger history was migrated once against `EXTERNAL:MIGRATION`. **Reconciliation** (balances vs
+  ledger, and total debits = credits) runs hourly (differences logged as ERROR → ELK) and for admins at `/api/v1/ledger/reconciliation`
+  (website: Bank admin → Ledger health).
+- **Transfers** (account-service): optimistic locking (`@Version`) with retries; every attempt is recorded (`GET /api/v1/accounts/transfers`);
+  limits per account type (savings/salary ₹1,00,000 per transfer and ₹2,00,000 a day; current ₹5,00,000 / ₹10,00,000) and fraud rules
+  (first transfer to a new payee max ₹50,000; 3 transfers of ₹1,000+ to the same payee within 10 minutes; more than 5× the recent average
+  above ₹25,000). A blocked transfer moves no money, is kept with its reasons, notifies the customer and answers 422 with the reasons.
+  Send `Idempotency-Key` to make retries safe (the website does).
+- **Scheduled bill payments** (payment-service): a due date and status SCHEDULED → PAID / FAILED (with reason) / CANCELLED. An executor
+  (every 30 s) debits due payments through account-service's internal, idempotent `POST /internal/accounts/{id}/debit` (reference
+  `payment-<id>`); if account-service is unavailable the payment stays scheduled and is retried.
 
 **Website (CloudBank UI):** a sidebar + top-bar internet-banking layout (`react-frontend/src/layout`, pages in `src/pages`).
 Real data: Dashboard, Accounts (open account), Transactions (filter, CSV), Transfers (by account number), Bill Payments
