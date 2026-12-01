@@ -69,11 +69,13 @@ for repo in $(curl -sf "$REG/v2/_catalog?n=1000" | jq -r '.repositories[]'); do
     grep -qx "$dgst" <<<"$keep" && continue
     deleted_tags+=("$repo:$tag")
     # Several old tags can share one image; deleting it removes all of them.
-    if grep -qx "$dgst" <<<"$gone"; then echo "   deleted $repo:$tag (same image)"; continue; fi
+    if grep -qx "$dgst" <<<"$gone"; then echo "   $([ "$DRY_RUN" = 1 ] && echo 'would delete' || echo deleted) $repo:$tag (same image)"; continue; fi
     delete_manifest "$repo" "$dgst" "$repo:$tag"
     gone+="$dgst"$'\n'
   done <<<"$sorted"
-  kept=$(while read -r _ t d; do grep -qx "$d" <<<"$keep" && printf '%s(%s) ' "$t" "${d:7:12}"; done <<<"$sorted")
+  kept=$(while read -r _ t d; do
+           if grep -qx "$d" <<<"$keep"; then printf '%s(%s) ' "$t" "${d:7:12}"; fi
+         done <<<"$sorted")
   echo "   $repo keeps: $kept"
 
   # Signatures whose image no longer exists (just deleted, or deleted earlier).
