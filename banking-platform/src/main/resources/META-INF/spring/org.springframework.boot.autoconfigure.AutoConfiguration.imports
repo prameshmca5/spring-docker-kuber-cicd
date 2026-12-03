@@ -1,3 +1,4 @@
 com.example.platform.config.PlatformWebAutoConfiguration
 com.example.platform.config.OutboxAutoConfiguration
 com.example.platform.config.IdempotencyAutoConfiguration
+com.example.platform.metrics.MetricsAutoConfiguration

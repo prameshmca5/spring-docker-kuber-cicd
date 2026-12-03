@@ -17,7 +17,9 @@ import com.example.platform.idempotency.Idempotency;
 import com.example.platform.outbox.Outbox;
 import com.example.platform.security.Caller;
 import com.example.platform.security.CallerArgumentResolver;
+import com.example.platform.metrics.BankingMetrics;
 import com.example.platform.web.BankingException;
+import io.micrometer.core.instrument.Counter;
 import com.example.platform.web.PlatformExceptionHandler;
 import feign.FeignException;
 import feign.Request;
@@ -52,7 +54,8 @@ class PaymentsTest {
     private final BillerGateway billers = mock(BillerGateway.class);
     private final Outbox outbox = mock(Outbox.class);
     private final Events events = new Events(outbox);
-    private final PaymentService service = new PaymentService(repo, stepsRepo, accounts, events);
+    private final BankingMetrics metrics = mock(BankingMetrics.class);
+    private final PaymentService service = new PaymentService(repo, stepsRepo, accounts, events, metrics);
     private final Caller alice = new Caller(7L, "ROLE_USER");
     private final Clock clock = Clock.fixed(Instant.parse("2026-12-10T06:00:00Z"), ZoneOffset.UTC);
     private final LocalDate today = LocalDate.of(2026, 12, 10);
@@ -61,6 +64,7 @@ class PaymentsTest {
 
     @BeforeEach
     void setUp() {
+        when(metrics.paymentScheduled()).thenReturn(mock(Counter.class));
         when(accounts.accountsOf(7L)).thenReturn(List.of(new AccountClient.AccountRef(42L, "CB42")));
         when(repo.save(any(Payment.class))).thenAnswer(i -> i.getArgument(0));
         when(stepsRepo.save(any(SagaStep.class))).thenAnswer(i -> { log.add(i.getArgument(0)); return i.getArgument(0); });

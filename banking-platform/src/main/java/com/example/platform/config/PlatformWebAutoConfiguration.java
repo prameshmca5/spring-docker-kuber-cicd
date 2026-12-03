@@ -2,14 +2,17 @@ package com.example.platform.config;
 
 import com.example.platform.security.AdminPathsFilter;
 import com.example.platform.security.CallerArgumentResolver;
+import com.example.platform.web.ApiVersionFilter;
 import com.example.platform.web.PlatformExceptionHandler;
 import org.springframework.boot.autoconfigure.AutoConfiguration;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnWebApplication;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.web.servlet.FilterRegistrationBean;
 import org.springframework.context.annotation.Bean;
 import org.springframework.web.method.support.HandlerMethodArgumentResolver;
 import org.springframework.web.servlet.config.annotation.WebMvcConfigurer;
+import org.springframework.web.servlet.mvc.method.annotation.RequestMappingHandlerMapping;
 
 import java.util.List;
 
@@ -32,6 +35,15 @@ public class PlatformWebAutoConfiguration {
                 resolvers.add(new CallerArgumentResolver());
             }
         };
+    }
+
+    @Bean
+    FilterRegistrationBean<ApiVersionFilter> platformApiVersionFilter(
+            @Qualifier("requestMappingHandlerMapping") RequestMappingHandlerMapping mapping) {
+        FilterRegistrationBean<ApiVersionFilter> registration =
+                new FilterRegistrationBean<>(new ApiVersionFilter(mapping));
+        registration.setOrder(10);
+        return registration;
     }
 
     @Bean

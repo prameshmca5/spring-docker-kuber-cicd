@@ -103,6 +103,14 @@
                  (and an HTML report in target/site/jacoco/), which the Sonar
                  Maven plugin picks up automatically (pipeline stage 4). -->
             <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-surefire-plugin</artifactId>
+                <configuration>
+                    <!-- ByteBuddy needs this flag to mock on Java 21+. -->
+                    <argLine>@{argLine} -Dnet.bytebuddy.experimental=true</argLine>
+                </configuration>
+            </plugin>
+            <plugin>
                 <groupId>org.jacoco</groupId>
                 <artifactId>jacoco-maven-plugin</artifactId>
                 <version>0.8.16</version>

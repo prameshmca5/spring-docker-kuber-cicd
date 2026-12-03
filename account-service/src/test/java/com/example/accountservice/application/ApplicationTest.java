@@ -6,6 +6,8 @@ import com.example.accountservice.domain.LedgerPosting;
 import com.example.accountservice.domain.Movement;
 import com.example.accountservice.infrastructure.messaging.Events;
 import com.example.accountservice.infrastructure.messaging.NotificationEvent;
+import com.example.platform.event.AccountEvents;
+import com.example.platform.event.DomainEvent;
 import com.example.accountservice.infrastructure.persistence.AccountRepository;
 import com.example.accountservice.infrastructure.persistence.MovementRepository;
 import com.example.platform.outbox.Outbox;
@@ -153,7 +155,8 @@ class ApplicationTest {
         assertThat(opened.getAccountNumber()).matches("CB\\d{10}");
         assertThat(opened.getBalance()).isEqualByComparingTo("1000");
         verify(outbox).publish(eq(Events.LEDGER), startsWith("DEP-"), argThat(p -> ((LedgerPosting) p).type().equals("DEPOSIT")));
-        verify(outbox).publish(eq(Events.ACCOUNT_CREATED), eq("7"), argThat(p -> ((NotificationEvent) p).message().startsWith("Your savings account CB")));
+        verify(outbox).publish(eq(Events.ACCOUNT_CREATED), eq("7"),
+                argThat(p -> p instanceof DomainEvent<?> e && e.eventType().equals("account.opened")));
 
         Account empty = service.open(alice, AccountType.CURRENT, null);
         assertThat(empty.getBalance()).isEqualByComparingTo("0");

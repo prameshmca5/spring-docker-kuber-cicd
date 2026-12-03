@@ -1,0 +1,89 @@
+# Prometheus + Grafana for the banking cluster (kube-prometheus-stack).
+# Installed by scripts/monitoring.sh into namespace monitoring.
+# Scrapes every banking service's /actuator/prometheus endpoint.
+
+prometheus:
+  prometheusSpec:
+    scrapeInterval: 15s
+    evaluationInterval: 15s
+    additionalScrapeConfigs:
+      - job_name: banking-services
+        metrics_path: /actuator/prometheus
+        kubernetes_sd_configs:
+          - role: pod
+            namespaces: {names: [sit, oat]}
+        relabel_configs:
+          - source_labels: [__meta_kubernetes_pod_label_app]
+            action: keep
+            regex: .+
+          - source_labels: [__meta_kubernetes_pod_label_app]
+            target_label: service
+          - source_labels: [__meta_kubernetes_namespace]
+            target_label: env
+          - source_labels: [__meta_kubernetes_pod_ip]
+            replacement: $1:8080
+            target_label: __address__
+        # auth-service runs on 8089
+      - job_name: banking-auth
+        metrics_path: /actuator/prometheus
+        kubernetes_sd_configs:
+          - role: pod
+            namespaces: {names: [sit, oat]}
+        relabel_configs:
+          - source_labels: [__meta_kubernetes_pod_label_app]
+            action: keep
+            regex: springbootapp-auth-.*
+          - source_labels: [__meta_kubernetes_namespace]
+            target_label: env
+          - source_labels: [__meta_kubernetes_pod_ip]
+            replacement: $1:8089
+            target_label: __address__
+      - job_name: kong
+        static_configs:
+          - targets: [kong-gateway.kong.svc.cluster.local:8100]
+  resources:
+    requests: {cpu: 100m, memory: 512Mi}
+    limits: {memory: 1Gi}
+  retention: 7d
+
+grafana:
+  adminUser: admin
+  adminPassword: admin
+  ingress:
+    enabled: true
+    ingressClassName: kong
+    annotations:
+      konghq.com/protocols: https
+      konghq.com/https-redirect-status-code: "308"
+      cert-manager.io/cluster-issuer: banking-ca
+    hosts: [grafana.banking.localhost]
+    tls:
+      - secretName: grafana-tls
+        hosts: [grafana.banking.localhost]
+  sidecar:
+    dashboards:
+      enabled: true
+      label: grafana_dashboard
+  resources:
+    requests: {cpu: 50m, memory: 256Mi}
+    limits: {memory: 512Mi}
+
+# Disable things we don't need
+alertmanager:
+  enabled: false
+kubeStateMetrics:
+  enabled: false
+nodeExporter:
+  enabled: false
+kubeApiServer:
+  enabled: false
+kubelet:
+  enabled: false
+kubeControllerManager:
+  enabled: false
+kubeScheduler:
+  enabled: false
+kubeProxy:
+  enabled: false
+kubeEtcd:
+  enabled: false

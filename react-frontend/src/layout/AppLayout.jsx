@@ -1,8 +1,8 @@
-import React, { useContext, useEffect, useState } from 'react';
+import React, { useContext, useState } from 'react';
 import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { Landmark, Bell, Search, Menu as MenuIcon, LogOut, Settings, User, AlertTriangle, MessageSquare, LifeBuoy } from 'lucide-react';
 import { AuthContext } from '../context/authContextObject';
-import BankingService from '../services/BankingService';
+import { useNotifications } from '../hooks/useNotifications';
 import { menuFor, isAdmin } from './menu';
 import { formatDate } from '../utils/format';
 
@@ -15,8 +15,13 @@ const AppLayout = () => {
     const [menuOpen, setMenuOpen] = useState(false);
     const [panel, setPanel] = useState(null); // 'notifications' | 'profile' | null
     const [showLogout, setShowLogout] = useState(false);
-    const [notifications, setNotifications] = useState([]);
     const [query, setQuery] = useState('');
+
+    // React Query: polls every 15 s when a user is signed in.
+    const { data: notifications = [] } = useNotifications(
+        user?.userId,
+        { refetchInterval: 15_000 },
+    );
 
     // Close menus when the page changes (render-time reset, no effect needed).
     const [lastPath, setLastPath] = useState(location.pathname);
@@ -26,21 +31,6 @@ const AppLayout = () => {
         setPanel(null);
         setQuery('');
     }
-
-    useEffect(() => {
-        if (!user?.userId) return undefined;
-        const load = async () => {
-            try {
-                setNotifications(await BankingService.getNotifications(user.userId));
-            } catch (err) {
-                console.error('Failed to fetch notifications:', err);
-            }
-        };
-        // Now and every 15 seconds; load handles its own errors.
-        void load();
-        const id = setInterval(load, 15000);
-        return () => clearInterval(id);
-    }, [user]);
 
     const groups = menuFor(user);
     const matches = query.trim()

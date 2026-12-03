@@ -6,6 +6,7 @@ import com.example.paymentservice.infrastructure.persistence.SagaStepRepository;
 import com.example.paymentservice.infrastructure.accounts.AccountClient;
 import com.example.paymentservice.infrastructure.messaging.Events;
 import com.example.paymentservice.infrastructure.persistence.PaymentRepository;
+import com.example.platform.metrics.BankingMetrics;
 import com.example.platform.security.Caller;
 import com.example.platform.web.BankingException;
 import org.slf4j.Logger;
@@ -28,11 +29,14 @@ public class PaymentService {
     private final SagaStepRepository steps;
     private final AccountClient accounts;
     private final Events events;
+    private final BankingMetrics metrics;
 
-    public PaymentService(PaymentRepository payments, SagaStepRepository steps, AccountClient accounts, Events events) {
+    public PaymentService(PaymentRepository payments, SagaStepRepository steps,
+                          AccountClient accounts, Events events, BankingMetrics metrics) {
         this.payments = payments;
-        this.steps = steps;
+        this.steps    = steps;
         this.accounts = accounts;
+        this.metrics  = metrics;
         this.events = events;
     }
 
@@ -68,6 +72,7 @@ public class PaymentService {
         Payment p = payments.save(new Payment(caller.id(), accountId, billerId, billerName, amount, due));
         events.notify(caller.id(), "PAYMENT_SCHEDULED",
                 String.format(Locale.ROOT, "%s payment of %.2f scheduled for %s", p.label(), amount, due));
+        metrics.paymentScheduled().increment();
         log.info("Scheduled payment {} of {} to {} for {}", p.getId(), amount, p.label(), due);
         return p;
     }

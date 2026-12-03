@@ -1,0 +1,75 @@
+{
+  "__inputs": [],
+  "__requires": [],
+  "title": "CloudBank — Banking Metrics",
+  "uid": "cloudbank-banking",
+  "schemaVersion": 38,
+  "time": {"from": "now-1h", "to": "now"},
+  "refresh": "30s",
+  "panels": [
+    {
+      "id": 1, "type": "stat", "title": "Transfers (last 1h)",
+      "gridPos": {"x":0,"y":0,"w":4,"h":4},
+      "targets": [{"expr": "increase(banking_transfers_total{outcome=\"completed\"}[1h])", "legendFormat": "Completed"}],
+      "options": {"colorMode": "background", "graphMode": "area"},
+      "fieldConfig": {"defaults": {"color": {"mode": "thresholds"}, "thresholds": {"steps": [{"value":0,"color":"green"}]}}}
+    },
+    {
+      "id": 2, "type": "stat", "title": "Blocked Transfers (last 1h)",
+      "gridPos": {"x":4,"y":0,"w":4,"h":4},
+      "targets": [{"expr": "increase(banking_transfers_total{outcome=\"blocked\"}[1h])", "legendFormat": "Blocked"}],
+      "fieldConfig": {"defaults": {"color": {"mode": "thresholds"}, "thresholds": {"steps": [{"value":0,"color":"orange"},{"value":5,"color":"red"}]}}}
+    },
+    {
+      "id": 3, "type": "stat", "title": "Payments Settled (last 1h)",
+      "gridPos": {"x":8,"y":0,"w":4,"h":4},
+      "targets": [{"expr": "increase(banking_payments_total{outcome=\"settled\"}[1h])"}],
+      "fieldConfig": {"defaults": {"color": {"mode": "thresholds"}, "thresholds": {"steps": [{"value":0,"color":"green"}]}}}
+    },
+    {
+      "id": 4, "type": "stat", "title": "Payments Refunded (last 1h)",
+      "gridPos": {"x":12,"y":0,"w":4,"h":4},
+      "targets": [{"expr": "increase(banking_payments_total{outcome=\"refunded\"}[1h])"}],
+      "fieldConfig": {"defaults": {"color": {"mode": "thresholds"}, "thresholds": {"steps": [{"value":0,"color":"blue"},{"value":10,"color":"orange"}]}}}
+    },
+    {
+      "id": 5, "type": "stat", "title": "Accounts Opened (last 1h)",
+      "gridPos": {"x":16,"y":0,"w":4,"h":4},
+      "targets": [{"expr": "increase(banking_accounts_total{event=\"opened\"}[1h])"}],
+      "fieldConfig": {"defaults": {"color": {"mode": "thresholds"}, "thresholds": {"steps": [{"value":0,"color":"green"}]}}}
+    },
+    {
+      "id": 6, "type": "stat", "title": "Login Failures (last 1h)",
+      "gridPos": {"x":20,"y":0,"w":4,"h":4},
+      "targets": [{"expr": "increase(banking_auth_login_total{outcome=\"failure\"}[1h])"}],
+      "fieldConfig": {"defaults": {"color": {"mode": "thresholds"}, "thresholds": {"steps": [{"value":0,"color":"green"},{"value":5,"color":"orange"},{"value":20,"color":"red"}]}}}
+    },
+    {
+      "id": 7, "type": "timeseries", "title": "Transfer Duration (p99 / p50)",
+      "gridPos": {"x":0,"y":4,"w":12,"h":8},
+      "targets": [
+        {"expr": "histogram_quantile(0.99, rate(banking_transfer_duration_seconds_bucket[5m]))*1000", "legendFormat": "p99 ms"},
+        {"expr": "histogram_quantile(0.50, rate(banking_transfer_duration_seconds_bucket[5m]))*1000", "legendFormat": "p50 ms"}
+      ],
+      "fieldConfig": {"defaults": {"unit": "ms"}}
+    },
+    {
+      "id": 8, "type": "timeseries", "title": "API Request Rate by Service",
+      "gridPos": {"x":12,"y":4,"w":12,"h":8},
+      "targets": [{"expr": "sum(rate(http_server_requests_seconds_count[1m])) by (service)", "legendFormat": "{{service}}"}],
+      "fieldConfig": {"defaults": {"unit": "reqps"}}
+    },
+    {
+      "id": 9, "type": "timeseries", "title": "HTTP 5xx Errors",
+      "gridPos": {"x":0,"y":12,"w":12,"h":8},
+      "targets": [{"expr": "sum(rate(http_server_requests_seconds_count{status=~\"5..\"}[1m])) by (service)", "legendFormat": "{{service}}"}],
+      "fieldConfig": {"defaults": {"unit": "reqps", "color": {"fixedColor": "red"}}}
+    },
+    {
+      "id": 10, "type": "timeseries", "title": "JVM Heap Usage by Service",
+      "gridPos": {"x":12,"y":12,"w":12,"h":8},
+      "targets": [{"expr": "jvm_memory_used_bytes{area=\"heap\"}", "legendFormat": "{{service}}"}],
+      "fieldConfig": {"defaults": {"unit": "bytes"}}
+    }
+  ]
+}
