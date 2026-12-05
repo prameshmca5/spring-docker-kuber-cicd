@@ -16,7 +16,7 @@ spring:
   jpa:
     hibernate:
       ddl-auto: update
-    show-sql: true
+    show-sql: false   # SQL lines are not JSON; they cluttered the central logs
     properties:
       hibernate:
         format_sql: true
@@ -32,6 +32,11 @@ management:
     web:
       exposure:
         include: health
+
+# The staff directory is for bank admins only (banking-platform).
+platform:
+  security:
+    admin-paths: [/api/v1/employees]
 
 eureka:
   client:

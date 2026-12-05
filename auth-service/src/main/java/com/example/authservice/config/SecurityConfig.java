@@ -39,6 +39,12 @@ public class SecurityConfig {
         return new BCryptPasswordEncoder();
     }
 
+    // CSRF protection is off on purpose: this is a stateless JWT API. Sessions
+    // are never created (STATELESS below) and clients authenticate with an
+    // "Authorization: Bearer" header, not a cookie, so a browser never attaches
+    // credentials to a cross-site request automatically, which is the attack
+    // CSRF tokens prevent. Re-enable CSRF if auth ever moves to cookies.
+    @SuppressWarnings("java:S4502")
     @Bean
     public SecurityFilterChain filterChain(HttpSecurity http) throws Exception {
         http.csrf(csrf -> csrf.disable())

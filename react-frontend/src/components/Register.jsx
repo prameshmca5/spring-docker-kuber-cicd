@@ -1,7 +1,24 @@
 import React, { useState, useContext } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
-import { AuthContext } from '../context/AuthContext';
-import { Shield, User, Lock, Mail, ArrowRight } from 'lucide-react';
+import { AuthContext } from '../context/authContextObject';
+import { ShieldCheck, User, Lock, Mail, ArrowRight, Landmark, Zap } from 'lucide-react';
+
+const AuthArt = () => (
+    <div className="cb-auth-art">
+        <Link to="/" className="d-flex align-items-center gap-2 text-white text-decoration-none fw-bold fs-4">
+            <span className="cb-brand-mark"><Landmark size={22} /></span> CloudBank
+        </Link>
+        <div>
+            <h2 className="display-6 fw-bold mb-3">Your bank, in your pocket.</h2>
+            <p className="opacity-75 mb-4">Accounts, instant transfers, cards, deposits and loans with one secure login.</p>
+            <div className="d-flex flex-column gap-2 small opacity-75">
+                <span><ShieldCheck size={16} className="me-2" />Protected with HTTPS and signed tokens</span>
+                <span><Zap size={16} className="me-2" />Instant transfers with alerts</span>
+            </div>
+        </div>
+        <div className="small opacity-50">© CloudBank demo</div>
+    </div>
+);
 
 const Register = () => {
     const [formData, setFormData] = useState({
@@ -38,109 +55,40 @@ const Register = () => {
     };
 
     return (
-        <div className="min-vh-100 d-flex align-items-center justify-content-center bg-light" style={{
-            backgroundImage: 'linear-gradient(135deg, #fdfbfb 0%, #ebedee 100%)'
-        }}>
-            <div className="container">
-                <div className="row justify-content-center">
-                    <div className="col-md-7 col-lg-6 col-xl-5">
-                        <div className="card shadow border-0 rounded-4 overflow-hidden" style={{
-                            background: 'rgba(255, 255, 255, 0.95)',
-                            backdropFilter: 'blur(10px)'
-                        }}>
-                            <div className="card-body p-4 p-sm-5">
-                                <div className="text-center mb-4">
-                                    <div className="bg-dark text-white rounded-circle d-inline-flex align-items-center justify-content-center mb-3" style={{ width: '56px', height: '56px' }}>
-                                        <Shield size={28} />
-                                    </div>
-                                    <h3 className="fw-bold mb-1">Create Account</h3>
-                                    <p className="text-muted small">Join NextGen Banking today</p>
-                                </div>
+        <div className="cb-auth">
+            <AuthArt />
+            <div className="cb-auth-form">
+                <div className="w-100" style={{ maxWidth: 420 }}>
+                    <h1 className="h3 fw-bold mb-1" style={{ color: 'var(--cb-navy)' }}>Create Account</h1>
+                    <p className="text-muted-cb mb-4">Join CloudBank in under a minute</p>
 
-                                {error && (
-                                    <div className="alert alert-danger py-2 small fw-medium" role="alert">
-                                        {error}
-                                    </div>
-                                )}
-                                {success && (
-                                    <div className="alert alert-success py-2 small fw-medium" role="alert">
-                                        {success}
-                                    </div>
-                                )}
+                    {error && <div className="alert alert-danger py-2 small fw-medium" role="alert">{error}</div>}
+                    {success && <div className="alert alert-success py-2 small fw-medium" role="alert">{success}</div>}
 
-                                <form onSubmit={handleRegister}>
-                                    <div className="mb-3 position-relative">
-                                        <div className="position-absolute text-muted" style={{ left: '15px', top: '12px' }}>
-                                            <User size={18} />
-                                        </div>
-                                        <input
-                                            type="text"
-                                            name="username"
-                                            className="form-control form-control-lg bg-light border-0 ps-5"
-                                            placeholder="Username"
-                                            value={formData.username}
-                                            onChange={handleChange}
-                                            required
-                                        />
-                                    </div>
-
-                                    <div className="mb-3 position-relative">
-                                        <div className="position-absolute text-muted" style={{ left: '15px', top: '12px' }}>
-                                            <Mail size={18} />
-                                        </div>
-                                        <input
-                                            type="email"
-                                            name="email"
-                                            className="form-control form-control-lg bg-light border-0 ps-5"
-                                            placeholder="Email Address"
-                                            value={formData.email}
-                                            onChange={handleChange}
-                                            required
-                                        />
-                                    </div>
-
-                                    <div className="row g-3 mb-4">
-                                        <div className="col-sm-6 position-relative">
-                                            <div className="position-absolute text-muted" style={{ left: '22px', top: '12px' }}>
-                                                <Lock size={18} />
-                                            </div>
-                                            <input
-                                                type="password"
-                                                name="password"
-                                                className="form-control form-control-lg bg-light border-0 ps-5"
-                                                placeholder="Password"
-                                                value={formData.password}
-                                                onChange={handleChange}
-                                                required
-                                            />
-                                        </div>
-                                        <div className="col-sm-6 position-relative">
-                                            <div className="position-absolute text-muted" style={{ left: '22px', top: '12px' }}>
-                                                <Lock size={18} />
-                                            </div>
-                                            <input
-                                                type="password"
-                                                name="confirmPassword"
-                                                className="form-control form-control-lg bg-light border-0 ps-5"
-                                                placeholder="Confirm"
-                                                value={formData.confirmPassword}
-                                                onChange={handleChange}
-                                                required
-                                            />
-                                        </div>
-                                    </div>
-
-                                    <button type="submit" className="btn btn-dark btn-lg w-100 fw-semibold d-flex align-items-center justify-content-center gap-2 rounded-3 shadow-sm">
-                                        Register Now <ArrowRight size={18} />
-                                    </button>
-                                </form>
-
-                                <div className="text-center mt-4 pt-3 border-top">
-                                    <p className="text-muted small mb-0">Already have an account? <Link to="/login" className="fw-bold text-decoration-none">Sign in</Link></p>
-                                </div>
+                    <form onSubmit={handleRegister}>
+                        <label className="form-label small fw-semibold" htmlFor="reg-username"><User size={14} className="me-1" />Username</label>
+                        <input id="reg-username" type="text" name="username" className="form-control mb-3" placeholder="Username"
+                            value={formData.username} onChange={handleChange} required autoComplete="username" />
+                        <label className="form-label small fw-semibold" htmlFor="reg-email"><Mail size={14} className="me-1" />Email</label>
+                        <input id="reg-email" type="email" name="email" className="form-control mb-3" placeholder="Email Address"
+                            value={formData.email} onChange={handleChange} required autoComplete="email" />
+                        <div className="row g-3 mb-1">
+                            <div className="col-sm-6">
+                                <label className="form-label small fw-semibold" htmlFor="reg-password"><Lock size={14} className="me-1" />Password</label>
+                                <input id="reg-password" type="password" name="password" className="form-control mb-3" placeholder="Password"
+                                    value={formData.password} onChange={handleChange} required autoComplete="new-password" />
+                            </div>
+                            <div className="col-sm-6">
+                                <label className="form-label small fw-semibold" htmlFor="reg-confirm"><Lock size={14} className="me-1" />Confirm</label>
+                                <input id="reg-confirm" type="password" name="confirmPassword" className="form-control mb-3" placeholder="Confirm"
+                                    value={formData.confirmPassword} onChange={handleChange} required autoComplete="new-password" />
                             </div>
                         </div>
-                    </div>
+                        <button type="submit" className="btn btn-primary btn-lg w-100 fw-semibold d-flex align-items-center justify-content-center gap-2">
+                            Register Now <ArrowRight size={18} />
+                        </button>
+                    </form>
+                    <p className="text-muted-cb small mt-4 mb-0">Already have an account? <Link to="/login" className="fw-bold text-decoration-none">Sign in</Link></p>
                 </div>
             </div>
         </div>

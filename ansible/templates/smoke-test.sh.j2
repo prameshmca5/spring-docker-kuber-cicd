@@ -1,0 +1,75 @@
+set -u
+GW=http://api-gateway:8080
+USER=smoke-$(head -c 6 /dev/urandom | od -An -tx1 | tr -d ' \n')
+PASS=$(head -c 12 /dev/urandom | od -An -tx1 | tr -d ' \n')
+fail=0
+
+code() { curl -s -o /tmp/body -m 15 -w '%{http_code}' "$@"; }
+
+c=$(code $GW/actuator/health); echo "$c GET /actuator/health"
+[ "$c" = 200 ] || fail=1
+
+# Each service's own health, called directly. The overall status includes
+# the DataSource check, so 200 means running AND connected to its database
+# (a DOWN dependency returns 503).
+for s in {% for s in services %}{{ s.name }}:{{ s.port }} {% endfor %}{{ auth.service }}:{{ auth.port }}; do
+  c=$(code "http://$s/actuator/health"); echo "$c health ${s%%:*} $(grep -o '"status":"[A-Z_]*"' /tmp/body | head -1)"
+  [ "$c" = 200 ] || fail=1
+done
+
+# Register + log in through the gateway (auth route has no JWT filter).
+c=$(code -X POST -H 'Content-Type: application/json' \
+  -d "{\"username\":\"$USER\",\"email\":\"$USER@example.test\",\"password\":\"$PASS\"}" \
+  $GW/api/v1/auth/register); echo "$c POST /api/v1/auth/register"
+[ "$c" = 200 ] || fail=1
+
+c=$(code -X POST -H 'Content-Type: application/json' \
+  -d "{\"username\":\"$USER\",\"password\":\"$PASS\"}" \
+  $GW/api/v1/auth/login); echo "$c POST /api/v1/auth/login"
+TOKEN=$(sed -n 's/.*"token":"\([^"]*\)".*/\1/p' /tmp/body)
+if [ "$c" != 200 ] || [ -z "$TOKEN" ]; then
+  echo "login failed: $(head -c 300 /tmp/body)"; exit 1
+fi
+
+# The website the way a browser reaches it, over HTTPS: ingress controller
+# (routed by host name, serving the cert-manager certificate) → frontend nginx
+# → /api/ proxied to the gateway → auth-service. curl verifies the certificate
+# like a browser: chain to the local CA, host name, validity dates (no -k).
+HOST={{ web_host }}
+TLS="--cacert /tls/ca.crt --connect-to $HOST:443:{{ ingress_controller_host }}:443 --connect-to $HOST:80:{{ ingress_controller_host }}:80"
+c=$(code $TLS https://$HOST/); echo "$c GET https://$HOST/ (certificate verified)"
+{ [ "$c" = 200 ] && grep -q 'id="root"' /tmp/body; } || { echo "   not the React app over verified HTTPS: $(head -c 200 /tmp/body)"; fail=1; }
+
+c=$(code $TLS http://$HOST/); echo "$c GET http://$HOST/ (expect redirect to https)"
+case "$c" in 301|302|307|308) ;; *) fail=1 ;; esac
+
+c=$(code $TLS -X POST -H 'Content-Type: application/json' \
+  -d "{\"username\":\"$USER\",\"password\":\"$PASS\"}" \
+  https://$HOST/api/v1/auth/login); echo "$c POST https://$HOST/api/v1/auth/login"
+{ [ "$c" = 200 ] && grep -q '"token"' /tmp/body; } || fail=1
+
+# Every service route with the token. 000/5xx = backend down or broken;
+# 401/403 = gateway rejected a token auth-service issued (JWT secret mismatch).
+# 404/405/400 are accepted: no handler at that exact path. On master,
+# account/customer/transaction have no REST controllers, so 404 is expected
+# there; their health is proven by the direct /actuator/health checks above.
+for p in {{ smoke_paths | reject('search', '^/(actuator|api/v1/auth)') | difference(admin_paths) | join(' ') }}; do
+  c=$(code -H "Authorization: Bearer $TOKEN" $GW$p); echo "$c GET $p"
+  case "$c" in 000|5*|401|403) fail=1 ;; esac
+done
+
+# Admin-only routes: a customer's token must get 403, the bank admin's 200.
+c=$(code -X POST -H 'Content-Type: application/json' \
+  -d "{\"username\":\"$ADMIN_USER\",\"password\":\"$ADMIN_PASS\"}" \
+  $GW/api/v1/auth/login); echo "$c POST /api/v1/auth/login (bank admin)"
+ADMIN_TOKEN=$(sed -n 's/.*"token":"\([^"]*\)".*/\1/p' /tmp/body)
+grep -q '"role":"ROLE_ADMIN"' /tmp/body || { echo "   admin login did not return ROLE_ADMIN"; fail=1; }
+for p in {{ admin_paths | join(' ') }}; do
+  c=$(code -H "Authorization: Bearer $TOKEN" $GW$p); echo "$c GET $p (customer, expect 403)"
+  [ "$c" = 403 ] || fail=1
+  c=$(code -H "Authorization: Bearer $ADMIN_TOKEN" $GW$p); echo "$c GET $p (bank admin, expect 200)"
+  [ "$c" = 200 ] || fail=1
+done
+
+[ "$fail" = 0 ] && echo "SMOKE TEST PASSED" || echo "SMOKE TEST FAILED"
+exit $fail

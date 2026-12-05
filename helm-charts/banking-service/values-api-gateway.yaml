@@ -1,7 +1,8 @@
 serviceName: "api-gateway"
 image:
+  registry: "localhost:5000"
   repository: "springbootapps-api-gateway"
-  pullPolicy: Never
+  pullPolicy: IfNotPresent
   tag: "latest"
 service:
   type: NodePort

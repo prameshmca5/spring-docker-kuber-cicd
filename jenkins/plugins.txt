@@ -1,0 +1,10 @@
+# Plugins the banking-cicd pipeline needs (scripts/jenkins.sh installs or
+# upgrades these and their dependencies; other installed plugins are left alone).
+workflow-aggregator       # declarative pipeline, input step
+git                       # checkout from GitHub, SCM polling
+pipeline-stage-view       # job page: one column per stage, one row per build
+pipeline-graph-view       # build page: stage graph with per-step logs
+lockable-resources        # lock('deploy-sit') / lock('deploy-oat')
+pipeline-milestone-step   # newest build wins
+timestamper               # timestamps() in logs
+junit                     # Maven test results and trend

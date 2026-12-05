@@ -1,0 +1,10 @@
+apiVersion: v2
+name: env-infra
+description: >
+  Per-environment infrastructure for the banking services: one shared MySQL,
+  one shared Postgres, a single-node Kafka and the global-infrastructure-config
+  ConfigMap. Install once per namespace (sit, oat). Everything is addressed by
+  plain in-namespace Service names.
+type: application
+version: 0.1.0
+appVersion: "1.0"

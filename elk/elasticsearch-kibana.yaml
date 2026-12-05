@@ -1,0 +1,100 @@
+# Central logging with ELK, managed by the ECK operator (scripts/elk.sh).
+#
+#   pods' stdout ─ Filebeat (DaemonSet) ─▶ Logstash ─▶ Elasticsearch ◀─ Kibana
+#
+# Spring Boot services write one JSON object per line (logback-spring.xml:
+# severity, service, trace, span, class, message). Logstash turns those into
+# top-level fields: service, log_level, trace_id, span_id, logger, env
+# (namespace). A request keeps one trace_id through the gateway, HTTP/Feign
+# calls and Kafka (Micrometer Tracing), so in Kibana
+#     trace_id : "<id>"
+# shows that request in every service. Index: logstash-banking-YYYY.MM.dd (3 days; the ECK Logstash user may write logstash-* only).
+# This file: Elasticsearch, Kibana and Kibana's ingress. Collection: pipeline.yaml.
+---
+apiVersion: elasticsearch.k8s.elastic.co/v1
+kind: Elasticsearch
+metadata:
+  name: logs
+  namespace: logging
+spec:
+  version: 9.5.5
+  # Extra login for Kibana: admin / admin (superuser), from the Secret
+  # kibana-admin-user (file realm, bcrypt hash) made by scripts/elk.sh.
+  # A file-realm user, because Elasticsearch's user API refuses passwords
+  # shorter than 6 characters. The built-in elastic user stays as it is.
+  auth:
+    fileRealm:
+      - secretName: kibana-admin-user
+  nodeSets:
+    - name: default
+      count: 1
+      config:
+        node.store.allow_mmap: false   # no vm.max_map_count tuning needed on minikube
+      podTemplate:
+        spec:
+          containers:
+            - name: elasticsearch
+              env:
+                - {name: ES_JAVA_OPTS, value: "-Xms1536m -Xmx1536m"}
+              resources:
+                requests: {memory: 3Gi, cpu: 200m}
+                limits: {memory: 3Gi}
+      volumeClaimTemplates:
+        - metadata:
+            name: elasticsearch-data
+          spec:
+            accessModes: [ReadWriteOnce]
+            resources:
+              requests:
+                storage: 10Gi
+---
+apiVersion: kibana.k8s.elastic.co/v1
+kind: Kibana
+metadata:
+  name: logs
+  namespace: logging
+spec:
+  version: 9.5.5
+  count: 1
+  elasticsearchRef:
+    name: logs
+  config:
+    server.publicBaseUrl: https://kibana.banking.localhost
+  http:
+    tls:
+      selfSignedCertificate:
+        disabled: true   # TLS ends at the ingress (certificate from the local CA)
+  podTemplate:
+    spec:
+      containers:
+        - name: kibana
+          # Kibana 9 needs more than 1 Gi: it was OOM-killed at 1 Gi.
+          resources:
+            requests: {memory: 2Gi, cpu: 100m}
+            limits: {memory: 2Gi}
+---
+# Kibana at https://kibana.banking.localhost, certificate from the local CA.
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: kibana
+  namespace: logging
+  annotations:
+    cert-manager.io/cluster-issuer: banking-ca
+    konghq.com/protocols: https
+    konghq.com/https-redirect-status-code: "308"
+spec:
+  ingressClassName: kong   # through the Kong edge gateway (scripts/kong.sh)
+  tls:
+    - hosts: [kibana.banking.localhost]
+      secretName: kibana-tls
+  rules:
+    - host: kibana.banking.localhost
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: logs-kb-http
+                port: {number: 5601}

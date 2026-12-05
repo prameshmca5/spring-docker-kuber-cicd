@@ -1,0 +1,550 @@
+# Deploy every banking service to one environment from a CI image tag.
+#
+#   ansible-playbook ansible/deploy.yml -e env=sit -e tag=<12-char git sha>
+#
+# Order: verify signatures → secrets from Vault → env-infra (DBs, Kafka,
+# global config) → services → wait → smoke test. Nothing touches the
+# cluster until every image's cosign signature has been verified, and each
+# Deployment is pinned to the verified digest, not the (mutable) tag.
+#
+# Needs: minikube running, ./scripts/registry.sh, ./scripts/support-services.sh
+# (Vault seeded). VAULT_TOKEN env var, default "root" (Vault dev mode).
+- name: Deploy banking services
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars_files:
+    - group_vars/all.yml
+  vars:
+    ns: "{{ env }}"
+    # The website runs in its own namespace (<env>-web); the ingress sends
+    # /api/ straight to the backend's api-gateway in <env>.
+    web_ns: "{{ env }}-web"
+    # Components: "infra" (env-infra chart) and one per image, named like the
+    # Maven module / build-images.sh argument. -e components=a,b deploys only
+    # those (default: all). Components not yet installed in the namespace are
+    # always added, so a first deploy builds a complete environment.
+    all_components: "{{ ['infra'] + (services | map(attribute='name') | list) + ['auth-service', 'react-frontend'] }}"
+    release_of: >-
+      {{ dict(services | map(attribute='name') | zip(services | map(attribute='name')))
+         | combine({'infra': 'env-infra', 'auth-service': auth.release, 'react-frontend': frontend.release}) }}
+    requested: >-
+      {{ all_components if (components | default('all')) == 'all'
+         else (components.split(',') | map('trim') | reject('equalto', '') | list) }}
+    vault_token: "{{ lookup('env', 'VAULT_TOKEN') | default('root', true) }}"
+    manifest_accept: >-
+      application/vnd.oci.image.index.v1+json,
+      application/vnd.docker.distribution.manifest.list.v2+json,
+      application/vnd.docker.distribution.manifest.v2+json,
+      application/vnd.oci.image.manifest.v1+json
+
+  tasks:
+    - name: Check inputs
+      ansible.builtin.assert:
+        that:
+          - env is defined and env in allowed_envs
+          - requested | difference(all_components) | length == 0
+          - (promote | default(false) | bool) or (requested | reject('equalto', 'infra') | list | length == 0) or (tag is defined and (tag | string | length) > 0)
+          - not (promote | default(false) | bool) or env != 'sit'
+        fail_msg: >-
+          Usage: ansible-playbook deploy.yml -e env=sit|oat -e tag=<image tag> [-e components=a,b]
+          or, to copy what SIT runs: -e env=oat -e promote=true [-e components=a,b]
+          (components: {{ all_components | join(', ') }})
+        quiet: true
+      tags: [always]
+
+    # ── 0. What to deploy, and which image tag for each component ──
+    - name: Releases already in {{ ns }} and {{ web_ns }}
+      ansible.builtin.command:
+        argv: [helm, list, -n, "{{ item }}", -q, --max, "0"]
+      loop: ["{{ ns }}", "{{ web_ns }}"]
+      register: helm_releases
+      changed_when: false
+      check_mode: false   # read-only; needed for --check previews
+
+    # The website counts as installed only in its own namespace, so a copy
+    # still in <env> (before the move) is reinstalled in <env>-web and the old
+    # one removed (task "Old website release in <env>").
+    - name: Installed releases
+      ansible.builtin.set_fact:
+        installed_releases: "{{ (helm_releases.results[0].stdout_lines | reject('equalto', frontend.release) | list)
+                                + helm_releases.results[1].stdout_lines }}"
+        old_frontend_in_ns: "{{ frontend.release in helm_releases.results[0].stdout_lines }}"
+
+    # Missing components (fresh environment) are filled in with what SIT runs
+    # when deploying OAT, else "latest". With -e promote=true every requested
+    # component also takes SIT's version (the OAT pipeline: no rebuild).
+    - name: Release record of sit (source for missing components in oat)
+      kubernetes.core.k8s_info:
+        kind: ConfigMap
+        name: release-record
+        namespace: sit
+      register: sit_record
+      when: env != 'sit'
+
+    - name: Components to deploy and their tags
+      ansible.builtin.set_fact:
+        deploy_set: "{{ all_components | select('in', requested + missing) | list }}"
+        comp_tag: >-
+          {%- set t = {} -%}
+          {%- for c in all_components -%}
+          {%-   set _ = t.update({c: (tag | default('latest')) if (c in requested and not (promote | default(false) | bool)) else sit_tags.get(c, 'latest')}) -%}
+          {%- endfor -%}
+          {{ t }}
+      vars:
+        missing: >-
+          {{ all_components | zip(all_components | map('extract', release_of))
+             | rejectattr('1', 'in', installed_releases) | map(attribute='0') | list }}
+        sit_tags: >-
+          {%- set t = {} -%}
+          {%- if env != 'sit' and (sit_record.resources | default([]) | length) > 0 -%}
+          {%-   for k, v in sit_record.resources[0].data.items() -%}
+          {%-     set _ = t.update({k: v.split(' ')[0]}) -%}
+          {%-   endfor -%}
+          {%- endif -%}
+          {{ t }}
+
+    - name: Deploy plan
+      ansible.builtin.debug:
+        msg: "{{ deploy_set | zip(deploy_set | map('extract', comp_tag)) | map('join', ' @ ') | list }}"
+
+    - name: Image components
+      ansible.builtin.set_fact:
+        images: "{{ deploy_set | reject('equalto', 'infra') | map('regex_replace', '^', 'springbootapps-') | list }}"
+        image_tag: "{{ dict(deploy_set | reject('equalto', 'infra') | map('regex_replace', '^', 'springbootapps-')
+                       | zip(deploy_set | reject('equalto', 'infra') | map('extract', comp_tag))) }}"
+
+    # Without the helm-diff plugin, kubernetes.core.helm only upgrades when the
+    # chart version or the passed values change, so a template-only edit (e.g.
+    # new probes) was silently skipped. Passing a hash of each chart's files as
+    # a value makes any chart change trigger an upgrade; unchanged charts still
+    # report "ok", so re-runs stay idempotent.
+    - name: Fingerprint charts
+      ansible.builtin.set_fact:
+        chart_fp: >-
+          {{ chart_fp | default({}) | combine({item: lookup('ansible.builtin.pipe',
+             'cd ' ~ ((charts ~ '/' ~ item) | quote) ~
+             ' && find . -type f | LC_ALL=C sort | xargs shasum -a 256 | shasum -a 256 | cut -c1-16')}) }}
+      loop: [env-infra, banking-service, springbootapp-auth, springbootapp-frontend]
+
+    # ── 1. Resolve digests and verify signatures (no cluster changes yet) ──
+    - name: Resolve digest of each image at its tag
+      ansible.builtin.uri:
+        url: "http://{{ mac_registry }}/v2/{{ item }}/manifests/{{ image_tag[item] }}"
+        method: HEAD
+        headers:
+          Accept: "{{ manifest_accept | replace('\n', '') }}"
+        status_code: 200
+      loop: "{{ images }}"
+      register: manifests
+
+    - name: Record digests
+      ansible.builtin.set_fact:
+        digests: "{{ dict(manifests.results | map(attribute='item') | zip(manifests.results | map(attribute='docker_content_digest', default=''))) }}"
+
+    - name: Verify cosign signature of each digest
+      ansible.builtin.command:
+        argv: [cosign, verify, --key, "{{ cosign_pub }}", --insecure-ignore-tlog=true,
+               --allow-insecure-registry, "{{ mac_registry }}/{{ item }}@{{ digests[item] }}"]
+      loop: "{{ images }}"
+      changed_when: false
+
+    # ── 2. Secrets from Vault ──
+    - name: Read secret/banking/{{ env }}/db and /auth from Vault
+      ansible.builtin.uri:
+        url: "{{ vault_addr }}/v1/secret/data/banking/{{ env }}/{{ item }}"
+        headers:
+          X-Vault-Token: "{{ vault_token }}"
+        return_content: true
+      loop: [db, auth]
+      register: vault
+      no_log: true
+
+    - name: Keep Vault values
+      ansible.builtin.set_fact:
+        dbs: "{{ vault.results[0].json.data.data }}"
+        jwt_secret: "{{ vault.results[1].json.data.data.jwt_secret }}"
+        bank_admin: "{{ {'username': vault.results[1].json.data.data.admin_username | default(''),
+                         'password': vault.results[1].json.data.data.admin_password | default('')} }}"
+      no_log: true
+
+    # The MySQL image's admin account is always "root" (MYSQL_ROOT_PASSWORD);
+    # services use it for several databases, so another name wouldn't work.
+    - name: Check the DB usernames from Vault
+      ansible.builtin.assert:
+        that:
+          - dbs.mysql_username | default('') == 'root'
+          - dbs.postgres_username | default('') | length > 0
+          - dbs.mysql_password | default('') | length > 0
+          - dbs.postgres_password | default('') | length > 0
+          - bank_admin.username | length > 0
+          - bank_admin.password | length > 0
+        fail_msg: >-
+          secret/banking/{{ env }}/db needs mysql_username (must be root), mysql_password,
+          postgres_username and postgres_password; secret/banking/{{ env }}/auth needs admin_username and
+          admin_password (./scripts/support-services.sh seeds both)
+        quiet: true
+
+    - name: Namespaces {{ ns }} (backend) and {{ web_ns }} (website)
+      kubernetes.core.k8s:
+        api_version: v1
+        kind: Namespace
+        name: "{{ item }}"
+      loop: ["{{ ns }}", "{{ web_ns }}"]
+
+    - name: Database root credentials
+      kubernetes.core.k8s:
+        definition:
+          apiVersion: v1
+          kind: Secret
+          metadata: {name: "{{ item.name }}", namespace: "{{ ns }}"}
+          type: Opaque
+          stringData: {username: "{{ item.username }}", password: "{{ item.password }}"}
+      loop:
+        - {name: mysql-credentials, username: "{{ dbs.mysql_username }}", password: "{{ dbs.mysql_password }}"}
+        - {name: postgres-credentials, username: "{{ dbs.postgres_username }}", password: "{{ dbs.postgres_password }}"}
+      no_log: true
+
+    - name: Per-service secrets (<service>-secrets)
+      kubernetes.core.k8s:
+        definition:
+          apiVersion: v1
+          kind: Secret
+          metadata: {name: "{{ item.name }}-secrets", namespace: "{{ ns }}"}
+          type: Opaque
+          stringData: >-
+            {{ ({'DB_USERNAME': dbs.mysql_username, 'DB_PASSWORD': dbs.mysql_password} if item.db == 'mysql'
+                else {'DB_USERNAME': dbs.postgres_username, 'DB_PASSWORD': dbs.postgres_password} if item.db == 'postgres'
+                else {})
+               | combine({'JWT_SECRET': jwt_secret} if item.jwt | default(false) else {}) }}
+      loop: "{{ services }}"
+      no_log: true
+
+    - name: Auth service secrets
+      kubernetes.core.k8s:
+        definition:
+          apiVersion: v1
+          kind: Secret
+          metadata: {name: springbootapp-auth-secrets, namespace: "{{ ns }}"}
+          type: Opaque
+          stringData:
+            SPRING_DATASOURCE_USERNAME: "{{ dbs.postgres_username }}"
+            SPRING_DATASOURCE_PASSWORD: "{{ dbs.postgres_password }}"
+            JWT_SECRET: "{{ jwt_secret }}"
+            # Bank admin (ROLE_ADMIN), ensured by auth-service at startup.
+            APP_ADMIN_USERNAME: "{{ bank_admin.username }}"
+            APP_ADMIN_PASSWORD: "{{ bank_admin.password }}"
+      no_log: true
+
+    # ── TLS certificate for the website (cert-manager, local CA) ──
+    # Always ensured, whichever components deploy; renewal is cert-manager's.
+    # One per namespace: each Ingress (website in <env>-web, /api/ in <env>)
+    # needs the secret in its own namespace.
+    - name: Certificate {{ tls_secret }} for {{ web_host }} ({{ ns }} and {{ web_ns }})
+      loop: ["{{ ns }}", "{{ web_ns }}"]
+      kubernetes.core.k8s:
+        definition:
+          apiVersion: cert-manager.io/v1
+          kind: Certificate
+          metadata: {name: "{{ tls_secret }}", namespace: "{{ item }}"}
+          spec:
+            secretName: "{{ tls_secret }}"
+            commonName: "{{ web_host }}"
+            dnsNames: ["{{ web_host }}"]
+            duration: "{{ cert_duration }}"
+            renewBefore: "{{ cert_renew_before }}"
+            privateKey: {algorithm: ECDSA, size: 256, rotationPolicy: Always}
+            usages: [server auth, digital signature, key encipherment]
+            issuerRef: {kind: ClusterIssuer, name: "{{ cert_issuer }}"}
+        wait: true
+        wait_condition: {type: Ready, status: "True"}
+        wait_timeout: 120
+
+    # ── 3. Infrastructure ──
+    - name: env-infra (MySQL, Postgres, Kafka, global config)
+      kubernetes.core.helm:
+        name: env-infra
+        chart_ref: "{{ charts }}/env-infra"
+        release_namespace: "{{ ns }}"
+        values:
+          chartFingerprint: "{{ chart_fp['env-infra'] }}"
+        wait: true
+        timeout: "{{ wait_timeout }}s"
+      when: "'infra' in deploy_set"
+
+    # ── 4. Services (all pinned to the verified digests) ──
+    # The per-service values file is merged into `values` instead of being
+    # passed as values_files: without helm-diff, the module compares the
+    # release's stored values with `values` only, so values_files made every
+    # re-run report "changed" and create a new (identical) Helm revision.
+    - name: discovery-server first (everything registers with it)
+      kubernetes.core.helm:
+        name: discovery-server
+        chart_ref: "{{ charts }}/banking-service"
+        release_namespace: "{{ ns }}"
+        values: >-
+          {{ lookup('ansible.builtin.file', charts ~ '/banking-service/values-discovery-server.yaml') | from_yaml
+             | combine({'image': {'tag': comp_tag['discovery-server'], 'digest': digests['springbootapps-discovery-server']},
+                        'chartFingerprint': chart_fp['banking-service']}, recursive=True) }}
+        wait: true
+        timeout: "{{ wait_timeout }}s"
+      when: "'discovery-server' in deploy_set"
+
+    # One at a time, each waiting until Ready. Starting all JVMs together on
+    # the laptop's 6 CPUs starved everything (including the other environment):
+    # probes timed out, pods restarted, apps lost their DB connections. Alone,
+    # each service boots in well under a minute, so the total time is similar.
+    - name: Other services, one at a time
+      kubernetes.core.helm:
+        name: "{{ item.name }}"
+        chart_ref: "{{ charts }}/banking-service"
+        release_namespace: "{{ ns }}"
+        values: >-
+          {{ lookup('ansible.builtin.file', charts ~ '/banking-service/values-' ~ item.name ~ '.yaml') | from_yaml
+             | combine({'image': {'tag': comp_tag[item.name], 'digest': digests['springbootapps-' ~ item.name]},
+                        'appConfig': ({} if item.db == 'none' else {'DB_HOST': item.db, 'DB_NAME': item.db_name}),
+                        'chartFingerprint': chart_fp['banking-service']}, recursive=True) }}
+        wait: true
+        timeout: "{{ wait_timeout }}s"
+      loop: "{{ services | rejectattr('name', 'equalto', 'discovery-server') | selectattr('name', 'in', deploy_set) | list }}"
+      loop_control: {label: "{{ item.name }}"}
+
+    - name: auth-service
+      kubernetes.core.helm:
+        name: "{{ auth.release }}"
+        chart_ref: "{{ charts }}/{{ auth.chart }}"
+        release_namespace: "{{ ns }}"
+        values:
+          image: {tag: "{{ comp_tag['auth-service'] }}", digest: "{{ digests[auth.image] }}"}
+          chartFingerprint: "{{ chart_fp['springbootapp-auth'] }}"
+          eurekaFromGlobalConfig: true
+          appConfig:
+            SPRING_DATASOURCE_URL: "jdbc:postgresql://postgres:5432/{{ auth.db_name }}"
+            SPRING_DATASOURCE_USERNAME: null   # remove the chart defaults; both come from
+            SPRING_DATASOURCE_PASSWORD: null   # the Secret (Vault secret/banking/<env>/db)
+            SERVER_PORT: "8089"
+        wait: true
+        timeout: "{{ wait_timeout }}s"
+      when: "'auth-service' in deploy_set"
+
+    # Kong rate limits for this environment's API (per client IP, per minute):
+    # all of /api/, and a much lower one for login/registration (password
+    # guessing). Over the limit: 429 with Retry-After.
+    - name: Kong rate-limit plugins ({{ ns }})
+      kubernetes.core.k8s:
+        definition:
+          apiVersion: configuration.konghq.com/v1
+          kind: KongPlugin
+          metadata: {name: "{{ item.name }}", namespace: "{{ ns }}"}
+          plugin: rate-limiting
+          config: {minute: "{{ item.minute }}", limit_by: ip, policy: local}
+      loop:
+        - {name: api-rate-limit, minute: "{{ api_rate_limit_per_minute }}"}
+        - {name: login-rate-limit, minute: "{{ login_rate_limit_per_minute }}"}
+
+    # The public entry for the API: https://<env>.banking.localhost/api/ goes
+    # through Kong straight to the api-gateway in <env> (the website's
+    # namespace only serves the page). Same host as the website's Ingress:
+    # the controller merges both by path.
+    - name: Ingress /api/ → api-gateway ({{ ns }})
+      kubernetes.core.k8s:
+        definition:
+          apiVersion: networking.k8s.io/v1
+          kind: Ingress
+          metadata:
+            name: api
+            namespace: "{{ ns }}"
+            annotations: "{{ edge_annotations | combine({'konghq.com/plugins': 'api-rate-limit'}) }}"
+          spec:
+            ingressClassName: "{{ ingress_class }}"
+            tls: [{secretName: "{{ tls_secret }}", hosts: ["{{ web_host }}"]}]
+            rules:
+              - host: "{{ web_host }}"
+                http:
+                  paths:
+                    - path: /api/
+                      pathType: Prefix
+                      backend: {service: {name: api-gateway, port: {number: 8080}}}
+
+    - name: Ingress /api/v1/auth/login|register (stricter rate limit, {{ ns }})
+      kubernetes.core.k8s:
+        definition:
+          apiVersion: networking.k8s.io/v1
+          kind: Ingress
+          metadata:
+            name: api-auth
+            namespace: "{{ ns }}"
+            annotations: "{{ edge_annotations | combine({'konghq.com/plugins': 'login-rate-limit'}) }}"
+          spec:
+            ingressClassName: "{{ ingress_class }}"
+            tls: [{secretName: "{{ tls_secret }}", hosts: ["{{ web_host }}"]}]
+            rules:
+              - host: "{{ web_host }}"
+                http:
+                  paths:
+                    - {path: /api/v1/auth/login, pathType: Exact, backend: {service: {name: api-gateway, port: {number: 8080}}}}
+                    - {path: /api/v1/auth/register, pathType: Exact, backend: {service: {name: api-gateway, port: {number: 8080}}}}
+
+    # First: the controller refuses a second Ingress for the same host and
+    # path, so the old website (in <env>) goes before the new one is installed.
+    - name: Old website release in {{ ns }} (moved to {{ web_ns }})
+      kubernetes.core.helm:
+        name: "{{ frontend.release }}"
+        release_namespace: "{{ ns }}"
+        state: absent
+        wait: true
+      when: old_frontend_in_ns | bool and 'react-frontend' in deploy_set
+
+    - name: frontend (namespace {{ web_ns }})
+      kubernetes.core.helm:
+        name: "{{ frontend.release }}"
+        chart_ref: "{{ charts }}/{{ frontend.chart }}"
+        release_namespace: "{{ web_ns }}"
+        values:
+          image: {tag: "{{ comp_tag['react-frontend'] }}", digest: "{{ digests[frontend.image] }}"}
+          chartFingerprint: "{{ chart_fp['springbootapp-frontend'] }}"
+          ingress:
+            enabled: true
+            className: "{{ ingress_class }}"
+            annotations: "{{ edge_annotations }}"
+            hosts: [{host: "{{ web_host }}", paths: [{path: /, pathType: Prefix}]}]
+            # HTTPS with the cert-manager certificate; Kong redirects http:// to
+            # https:// (308, edge_annotations).
+            tls: [{secretName: "{{ tls_secret }}", hosts: ["{{ web_host }}"]}]
+        wait: true
+        timeout: "{{ wait_timeout }}s"
+      when: "'react-frontend' in deploy_set"
+
+    # What runs where: one entry per component, "<tag> <digest>". Merged, so
+    # components not deployed this time keep their entry. Also the source for
+    # filling a fresh OAT with exactly what SIT runs.
+    - name: Release record (ConfigMap release-record)
+      kubernetes.core.k8s:
+        definition:
+          apiVersion: v1
+          kind: ConfigMap
+          metadata: {name: release-record, namespace: "{{ ns }}"}
+          data: >-
+            {{ dict(deploy_set | reject('equalto', 'infra')
+                    | zip(deploy_set | reject('equalto', 'infra') | map('extract', comp_tag)
+                          | zip(images | map('extract', digests)) | map('join', ' '))) }}
+      when: images | length > 0
+
+    # ── 5. Final check: every Deployment in both namespaces rolled out ──
+    - name: List Deployments in {{ ns }} and {{ web_ns }}
+      kubernetes.core.k8s_info:
+        kind: Deployment
+        namespace: "{{ item }}"
+      loop: ["{{ ns }}", "{{ web_ns }}"]
+      register: deployments
+
+    - name: Wait for rollout
+      ansible.builtin.command:
+        argv: [kubectl, rollout, status, "deployment/{{ item.split('/')[1] }}", -n, "{{ item.split('/')[0] }}", "--timeout={{ wait_timeout }}s"]
+      # "namespace/deployment" for both namespaces
+      loop: >-
+        {{ (deployments.results[0].resources | map(attribute='metadata.name') | map('regex_replace', '^', ns ~ '/') | list)
+           + (deployments.results[1].resources | map(attribute='metadata.name') | map('regex_replace', '^', web_ns ~ '/') | list) }}
+      changed_when: false
+
+    # ── 6. Smoke test through the gateway, from inside the namespace ──
+    # Tagged "smoke" so the pipeline can show deploy and test as separate
+    # stages: --skip-tags smoke deploys, --tags smoke only tests. With no
+    # tags given, one run does both.
+    - name: Read certificate {{ tls_secret }}
+      tags: [smoke]
+      kubernetes.core.k8s_info:
+        api_version: cert-manager.io/v1
+        kind: Certificate
+        name: "{{ tls_secret }}"
+        namespace: "{{ ns }}"
+      register: cert_info
+
+    - name: Certificate must be Ready with at least {{ cert_min_days }} days left
+      tags: [smoke]
+      vars:
+        cert: "{{ cert_info.resources | first | default({}) }}"
+        ready: "{{ cert.status.conditions | default([]) | selectattr('type', 'equalto', 'Ready') | map(attribute='status') | first | default('False') }}"
+        days_left: "{{ ((cert.status.notAfter | default('1970-01-01T00:00:00Z') | to_datetime('%Y-%m-%dT%H:%M:%SZ')) - now(utc=true)).days }}"
+      ansible.builtin.assert:
+        that:
+          - ready == 'True'
+          - days_left | int >= cert_min_days
+        fail_msg: "Certificate {{ ns }}/{{ tls_secret }}: Ready={{ ready }}, {{ days_left }} days left (minimum {{ cert_min_days }})"
+        success_msg: "Certificate {{ web_host }}: Ready, expires {{ cert.status.notAfter }} ({{ days_left }} days), renewal {{ cert.status.renewalTime | default('-') }}"
+
+    - name: Remove previous smoke-test Job
+      tags: [smoke]
+      kubernetes.core.k8s:
+        api_version: batch/v1
+        kind: Job
+        name: smoke-test
+        namespace: "{{ ns }}"
+        state: absent
+        wait: true
+        delete_options: {propagationPolicy: Background}
+
+    - name: Run smoke-test Job
+      tags: [smoke]
+      kubernetes.core.k8s:
+        definition:
+          apiVersion: batch/v1
+          kind: Job
+          metadata: {name: smoke-test, namespace: "{{ ns }}"}
+          spec:
+            backoffLimit: 0
+            template:
+              spec:
+                restartPolicy: Never
+                containers:
+                  - name: smoke
+                    image: curlimages/curl:8.11.1
+                    command: [sh, -c, "{{ lookup('ansible.builtin.template', 'smoke-test.sh.j2') }}"]
+                    # ca.crt of the site certificate's issuer: the HTTPS check
+                    # verifies the chain like a browser that trusts the local CA.
+                    volumeMounts: [{name: tls, mountPath: /tls, readOnly: true}]
+                    # Admin login for the admin-only routes, from the Secret
+                    # (not written into the Job spec).
+                    env:
+                      - {name: ADMIN_USER, valueFrom: {secretKeyRef: {name: springbootapp-auth-secrets, key: APP_ADMIN_USERNAME}}}
+                      - {name: ADMIN_PASS, valueFrom: {secretKeyRef: {name: springbootapp-auth-secrets, key: APP_ADMIN_PASSWORD}}}
+                volumes:
+                  - name: tls
+                    secret: {secretName: "{{ tls_secret }}", items: [{key: ca.crt, path: ca.crt}]}
+
+    - name: Wait for smoke test, then show its output
+      tags: [smoke]
+      block:
+        - name: Wait for smoke test to finish (pass or fail)
+          kubernetes.core.k8s_info:
+            api_version: batch/v1
+            kind: Job
+            name: smoke-test
+            namespace: "{{ ns }}"
+          register: smoke_job
+          until: >-
+            smoke_job.resources | length > 0 and
+            ((smoke_job.resources[0].status.succeeded | default(0)) > 0 or
+             (smoke_job.resources[0].status.failed | default(0)) > 0)
+          retries: 36
+          delay: 5
+
+        - name: Smoke test must pass
+          ansible.builtin.assert:
+            that: (smoke_job.resources[0].status.succeeded | default(0)) > 0
+            fail_msg: "Smoke test failed. See the output below."
+            quiet: true
+      always:
+        - name: Smoke test output
+          ansible.builtin.command:
+            argv: [kubectl, logs, -n, "{{ ns }}", job/smoke-test]
+          register: smoke_log
+          changed_when: false
+          failed_when: false
+        - name: Show smoke test output
+          ansible.builtin.debug:
+            msg: "{{ smoke_log.stdout_lines }}"
+
+    - name: Done
+      ansible.builtin.debug:
+        msg: "{{ ns }}: deployed {{ deploy_set | join(', ') }} ({{ images | length }} signed images, pinned by digest)."

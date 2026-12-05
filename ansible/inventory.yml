@@ -1,0 +1,7 @@
+all:
+  hosts:
+    localhost:
+      ansible_connection: local
+      # Use the Python that runs ansible-playbook (Homebrew's ansible venv has
+      # the "kubernetes" library kubernetes.core needs; system python3 may not).
+      ansible_python_interpreter: "{{ ansible_playbook_python }}"

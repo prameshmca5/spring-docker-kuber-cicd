@@ -4,9 +4,10 @@
 replicaCount: 1
 
 image:
+  registry: "localhost:5000"
   repository: springbootapps-react-frontend
-  pullPolicy: Never
-  tag: "v10"
+  pullPolicy: IfNotPresent
+  tag: "latest"
 
 imagePullSecrets: []
 nameOverride: ""
@@ -25,22 +26,24 @@ service:
   type: ClusterIP
   port: 80
 
+# One host for the whole site: the frontend's nginx serves the React app and
+# proxies /api/ to the api-gateway, so no path rules or rewrites are needed.
+# ansible/deploy.yml sets the host per environment (<env>.banking.localhost).
+# Only ingressClassName is used; the kubernetes.io/ingress.class annotation is
+# deprecated and was redundant (the API server rejects it if the two differ).
 ingress:
   enabled: true
   className: "nginx"
-  annotations:
-    kubernetes.io/ingress.class: nginx
-    nginx.ingress.kubernetes.io/rewrite-target: /$1
+  annotations: {}
   hosts:
     - host: springbootapp.local
       paths:
-        - path: /?(.*)
-          pathType: ImplementationSpecific
-          backend:
-            service:
-              name: "{{ .Release.Name }}-springbootapp-chart"
-              port:
-                number: 80
+        - path: /
+          pathType: Prefix
+  # HTTPS: [{secretName, hosts}]. ansible/deploy.yml sets it to the
+  # cert-manager certificate banking-tls for <env>.banking.localhost
+  # (scripts/certificates.sh); ingress-nginx then redirects http to https.
+  tls: []
 
 autoscaling:
   enabled: false

@@ -1,12 +1,30 @@
-import React, { createContext, useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import axios from 'axios';
+import { AuthContext } from './authContextObject';
 
-export const AuthContext = createContext();
+// The user is read from the JWT payload (base64 JSON). Returns null when the
+// token is missing or malformed.
+const decodeUser = (token) => {
+    if (!token) return null;
+    try {
+        const payload = JSON.parse(atob(token.split('.')[1]));
+        return { username: payload.sub, id: payload.userId, userId: payload.userId, role: payload.role };
+    } catch {
+        console.error("Invalid token format");
+        return null;
+    }
+};
+
+// A stored token that can't be decoded is dropped at startup.
+const initialToken = () => {
+    const stored = localStorage.getItem('token') || '';
+    return decodeUser(stored) ? stored : '';
+};
 
 export const AuthProvider = ({ children }) => {
-    const [user, setUser] = useState(null);
-    const [token, setToken] = useState(localStorage.getItem('token') || '');
-    const [loading, setLoading] = useState(true);
+    const [token, setToken] = useState(initialToken);
+    // Derived from the token during render, not copied into state by an effect.
+    const user = useMemo(() => decodeUser(token), [token]);
 
     // Global Axios interceptor for authenticated requests
     useEffect(() => {
@@ -22,32 +40,20 @@ export const AuthProvider = ({ children }) => {
         };
     }, [token]);
 
-    // In a real application, you'd decode the JWT here to get user info.
-    // We'll mimic fetching user data if a token exists for simplicity.
+    // Keep localStorage in step with the token (an external system, so an effect).
     useEffect(() => {
         if (token) {
             localStorage.setItem('token', token);
-            try {
-                // Decode token manually or just set user info (payload is base64)
-                const payload = JSON.parse(atob(token.split('.')[1]));
-                setUser({ username: payload.sub, id: payload.userId, role: payload.role });
-            } catch (error) {
-                console.error("Invalid token format");
-                setToken('');
-                setUser(null);
-                localStorage.removeItem('token');
-            }
         } else {
             localStorage.removeItem('token');
-            setUser(null);
         }
-        setLoading(false);
     }, [token]);
 
     const login = async (username, password) => {
         const response = await axios.post('/api/v1/auth/login', { username, password });
-        if (response.data && response.data.token) {
-            setToken(response.data.token);
+        const newToken = response.data?.token;
+        if (newToken && decodeUser(newToken)) {
+            setToken(newToken);
             return true;
         }
         return false;
@@ -60,13 +66,11 @@ export const AuthProvider = ({ children }) => {
 
     const logout = () => {
         setToken('');
-        setUser(null);
-        localStorage.removeItem('token');
     };
 
     return (
-        <AuthContext.Provider value={{ user, token, login, register, logout, loading }}>
-            {!loading && children}
+        <AuthContext.Provider value={{ user, token, login, register, logout, loading: false }}>
+            {children}
         </AuthContext.Provider>
     );
 };

@@ -11,18 +11,26 @@ spring:
     driver-class-name: com.mysql.cj.jdbc.Driver
   kafka:
     bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:localhost:9092}
-    producer:
-      key-serializer: org.apache.kafka.common.serialization.StringSerializer
-      value-serializer: org.springframework.kafka.support.serializer.JsonSerializer
   jpa:
     hibernate:
       ddl-auto: update
-    show-sql: true
+    show-sql: false   # SQL lines are not JSON; they cluttered the central logs
     properties:
       hibernate:
         format_sql: true
         use_sql_comments: true
         generate_statistics: false
+
+# banking-platform: notifications via the transactional outbox; Idempotency-Key
+# for scheduling. The executor pays due payments every 30 s.
+platform:
+  outbox:
+    enabled: true
+  idempotency:
+    enabled: true
+payments:
+  executor:
+    interval: PT30S
 
 eureka:
   client:

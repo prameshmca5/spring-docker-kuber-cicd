@@ -1,7 +1,8 @@
 serviceName: "employee-service"
 image:
+  registry: "localhost:5000"
   repository: "springbootapps-employee-service"
-  pullPolicy: Never
+  pullPolicy: IfNotPresent
   tag: "latest"
 service:
   type: ClusterIP

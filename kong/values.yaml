@@ -1,0 +1,39 @@
+# Kong as the edge API gateway (kong/ingress chart: Kong Ingress Controller +
+# Kong Gateway, DB-less). Installed by scripts/kong.sh into namespace kong.
+#
+#   Mac 127.0.0.1:80/443 ─ ingress-forward ─► minikube:30080/30443 (NodePorts)
+#     ─► Kong proxy ─► Ingresses of class "kong":
+#          https://<env>.banking.localhost/      → website (<env>-web)
+#          https://<env>.banking.localhost/api/  → api-gateway (<env>) → services
+#          https://kibana.banking.localhost      → Kibana (logging)
+#
+# Kong does edge work (TLS from cert-manager secrets, https redirect, rate
+# limits, size limits, request ids, security headers); Spring Cloud Gateway
+# behind it keeps the JWT check, identity headers and service routing.
+controller:
+  ingressController:
+    ingressClass: kong
+  resources:
+    requests: {cpu: 50m, memory: 128Mi}
+    limits: {memory: 256Mi}
+
+gateway:
+  proxy:
+    type: NodePort
+    http:
+      enabled: true
+      nodePort: 30080
+    tls:
+      enabled: true
+      nodePort: 30443
+  env:
+    # Real client address from the X-Forwarded-For of local forwarders.
+    trusted_ips: "0.0.0.0/0,::/0"
+    real_ip_header: X-Forwarded-For
+    # Logs to stdout as JSON-ish access lines (collected by Filebeat).
+    proxy_access_log: /dev/stdout
+    proxy_error_log: /dev/stderr
+    nginx_worker_processes: "2"
+  resources:
+    requests: {cpu: 100m, memory: 256Mi}
+    limits: {memory: 512Mi}

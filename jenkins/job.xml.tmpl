@@ -1,0 +1,50 @@
+<?xml version='1.1' encoding='UTF-8'?>
+<!-- Template for the jobs banking-backend, banking-frontend and banking-infra
+     (pipeline: the repo's Jenkinsfile; the job name picks the group).
+     scripts/jenkins.sh fills in @GROUP@ and @REGIONS@ and installs it as
+     $JENKINS_HOME/jobs/banking-<group>/config.xml if the job doesn't exist
+     yet (Jenkins owns the file after that). @REGIONS@ are the only paths
+     whose changes start a build of this job. -->
+<flow-definition>
+  <description>@GROUP@ components: build, sign and deploy only what changed, SIT first, OAT after approval.
+Websites: http://sit.banking.localhost and http://oat.banking.localhost
+Pipeline: Jenkinsfile in the repo (branch local-e2e-pipeline). Set up by scripts/jenkins.sh.</description>
+  <keepDependencies>false</keepDependencies>
+  <properties>
+    <org.jenkinsci.plugins.workflow.job.properties.PipelineTriggersJobProperty>
+      <triggers>
+        <hudson.triggers.SCMTrigger>
+          <spec>H/2 * * * *</spec>
+          <ignorePostCommitHooks>false</ignorePostCommitHooks>
+        </hudson.triggers.SCMTrigger>
+      </triggers>
+    </org.jenkinsci.plugins.workflow.job.properties.PipelineTriggersJobProperty>
+  </properties>
+  <definition class="org.jenkinsci.plugins.workflow.cps.CpsScmFlowDefinition">
+    <scm class="hudson.plugins.git.GitSCM">
+      <configVersion>2</configVersion>
+      <userRemoteConfigs>
+        <hudson.plugins.git.UserRemoteConfig>
+          <url>https://github.com/rameshamutha/spring-docker-kuber-cicd.git</url>
+        </hudson.plugins.git.UserRemoteConfig>
+      </userRemoteConfigs>
+      <branches>
+        <hudson.plugins.git.BranchSpec>
+          <name>*/local-e2e-pipeline</name>
+        </hudson.plugins.git.BranchSpec>
+      </branches>
+      <doGenerateSubmoduleConfigurations>false</doGenerateSubmoduleConfigurations>
+      <submoduleCfg class="empty-list"/>
+      <extensions>
+        <hudson.plugins.git.extensions.impl.PathRestriction>
+          <includedRegions>@REGIONS@</includedRegions>
+          <excludedRegions></excludedRegions>
+        </hudson.plugins.git.extensions.impl.PathRestriction>
+      </extensions>
+    </scm>
+    <scriptPath>Jenkinsfile</scriptPath>
+    <lightweight>true</lightweight>
+  </definition>
+  <triggers/>
+  <disabled>false</disabled>
+</flow-definition>

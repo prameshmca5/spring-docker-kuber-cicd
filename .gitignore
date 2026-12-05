@@ -31,3 +31,15 @@ build/
 
 ### VS Code ###
 .vscode/
+
+### Build artifacts ###
+*.jar
+
+# SonarQube scanner working folders (scripts/sonar-scan.sh)
+.sonar/
+.scannerwork/
+coverage/
+test-results/
+
+# Local dev against SIT (scripts/dev-connect.sh): credentials
+.env.local/

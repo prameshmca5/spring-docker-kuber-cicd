@@ -1,7 +1,24 @@
 import React, { useState, useContext } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
-import { AuthContext } from '../context/AuthContext';
-import { ShieldCheck, User, Lock, ArrowRight } from 'lucide-react';
+import { AuthContext } from '../context/authContextObject';
+import { ShieldCheck, User, Lock, ArrowRight, Landmark, Zap } from 'lucide-react';
+
+const AuthArt = () => (
+    <div className="cb-auth-art">
+        <Link to="/" className="d-flex align-items-center gap-2 text-white text-decoration-none fw-bold fs-4">
+            <span className="cb-brand-mark"><Landmark size={22} /></span> CloudBank
+        </Link>
+        <div>
+            <h2 className="display-6 fw-bold mb-3">Your bank, in your pocket.</h2>
+            <p className="opacity-75 mb-4">Accounts, instant transfers, cards, deposits and loans with one secure login.</p>
+            <div className="d-flex flex-column gap-2 small opacity-75">
+                <span><ShieldCheck size={16} className="me-2" />Protected with HTTPS and signed tokens</span>
+                <span><Zap size={16} className="me-2" />Instant transfers with alerts</span>
+            </div>
+        </div>
+        <div className="small opacity-50">© CloudBank demo</div>
+    </div>
+);
 
 const Login = () => {
     const [username, setUsername] = useState('');
@@ -15,7 +32,7 @@ const Login = () => {
         try {
             const success = await login(username, password);
             if (success) {
-                navigate('/dashboard');
+                void navigate('/dashboard');
             } else {
                 setError('Invalid username or password');
             }
@@ -25,71 +42,28 @@ const Login = () => {
     };
 
     return (
-        <div className="min-vh-100 d-flex align-items-center justify-content-center bg-light" style={{
-            backgroundImage: 'linear-gradient(135deg, #f5f7fa 0%, #c3cfe2 100%)'
-        }}>
-            <div className="container">
-                <div className="row justify-content-center">
-                    <div className="col-md-6 col-lg-5 col-xl-4">
-                        <div className="card shadow-lg border-0 rounded-4 overflow-hidden" style={{
-                            background: 'rgba(255, 255, 255, 0.9)',
-                            backdropFilter: 'blur(10px)'
-                        }}>
-                            <div className="card-body p-5">
-                                <div className="text-center mb-4">
-                                    <div className="bg-primary text-white rounded-circle d-inline-flex align-items-center justify-content-center mb-3" style={{ width: '60px', height: '60px' }}>
-                                        <ShieldCheck size={32} />
-                                    </div>
-                                    <h3 className="fw-bold mb-1">Welcome Back</h3>
-                                    <p className="text-muted small">Sign in to access your secure dashboard</p>
-                                </div>
+        <div className="cb-auth">
+            <AuthArt />
+            <div className="cb-auth-form">
+                <div className="w-100" style={{ maxWidth: 400 }}>
+                    <span className="cb-feature-icon mb-3"><ShieldCheck size={26} /></span>
+                    <h1 className="h3 fw-bold mb-1" style={{ color: 'var(--cb-navy)' }}>Welcome Back</h1>
+                    <p className="text-muted-cb mb-4">Sign in to internet banking</p>
 
-                                {error && (
-                                    <div className="alert alert-danger py-2 small fw-medium" role="alert">
-                                        {error}
-                                    </div>
-                                )}
+                    {error && <div className="alert alert-danger py-2 small fw-medium" role="alert">{error}</div>}
 
-                                <form onSubmit={handleLogin}>
-                                    <div className="mb-3 position-relative">
-                                        <div className="position-absolute text-muted" style={{ left: '15px', top: '12px' }}>
-                                            <User size={18} />
-                                        </div>
-                                        <input
-                                            type="text"
-                                            className="form-control form-control-lg bg-light border-0 ps-5"
-                                            placeholder="Username"
-                                            value={username}
-                                            onChange={(e) => setUsername(e.target.value)}
-                                            required
-                                        />
-                                    </div>
-
-                                    <div className="mb-4 position-relative">
-                                        <div className="position-absolute text-muted" style={{ left: '15px', top: '12px' }}>
-                                            <Lock size={18} />
-                                        </div>
-                                        <input
-                                            type="password"
-                                            className="form-control form-control-lg bg-light border-0 ps-5"
-                                            placeholder="Password"
-                                            value={password}
-                                            onChange={(e) => setPassword(e.target.value)}
-                                            required
-                                        />
-                                    </div>
-
-                                    <button type="submit" className="btn btn-primary btn-lg w-100 fw-semibold d-flex align-items-center justify-content-center gap-2 rounded-3 shadow-sm">
-                                        Sign In <ArrowRight size={18} />
-                                    </button>
-                                </form>
-
-                                <div className="text-center mt-4 pt-3 border-top">
-                                    <p className="text-muted small mb-0">Don't have an account? <Link to="/register" className="fw-bold text-decoration-none">Sign up</Link></p>
-                                </div>
-                            </div>
-                        </div>
-                    </div>
+                    <form onSubmit={handleLogin}>
+                        <label className="form-label small fw-semibold" htmlFor="login-username"><User size={14} className="me-1" />Username</label>
+                        <input id="login-username" type="text" className="form-control mb-3" placeholder="Username"
+                            value={username} onChange={(e) => setUsername(e.target.value)} required autoComplete="username" />
+                        <label className="form-label small fw-semibold" htmlFor="login-password"><Lock size={14} className="me-1" />Password</label>
+                        <input id="login-password" type="password" className="form-control mb-4" placeholder="Password"
+                            value={password} onChange={(e) => setPassword(e.target.value)} required autoComplete="current-password" />
+                        <button type="submit" className="btn btn-primary btn-lg w-100 fw-semibold d-flex align-items-center justify-content-center gap-2">
+                            Sign In <ArrowRight size={18} />
+                        </button>
+                    </form>
+                    <p className="text-muted-cb small mt-4 mb-0">New to CloudBank? <Link to="/register" className="fw-bold text-decoration-none">Open an account</Link></p>
                 </div>
             </div>
         </div>

@@ -1,0 +1,38 @@
+// Certificate check for the websites. Jenkins job "banking-cert-check"
+// (http://localhost:9090): runs daily, and can be started by hand.
+//
+// For each environment (sit, oat; one that isn't deployed is skipped):
+// cert-manager says the Certificate is Ready, the certificate served at
+// https://<env>.banking.localhost verifies against the local CA (chain, host
+// name, dates), and at least MIN_DAYS remain. A red build means a certificate
+// is invalid or about to expire. Certificates are created by every deploy and
+// renewed by cert-manager 30 days before expiry, so red means renewal failed.
+// Details: scripts/cert-check.sh.
+
+pipeline {
+  agent any
+
+  options {
+    timestamps()
+    disableConcurrentBuilds()
+    buildDiscarder(logRotator(numToKeepStr: '60'))
+  }
+
+  parameters {
+    string(name: 'MIN_DAYS', defaultValue: '14', description: 'Fail when a certificate has fewer days left than this')
+  }
+
+  triggers { cron('H 7 * * *') }
+
+  environment {
+    PATH = "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+  }
+
+  stages {
+    stage('Check certificates') {
+      steps {
+        sh 'MIN_DAYS="$MIN_DAYS" ./scripts/cert-check.sh'
+      }
+    }
+  }
+}

@@ -15,6 +15,7 @@ COPY .mvn/ .mvn/
 COPY mvnw pom.xml ./
 
 # Copy all the module folders (this ensures the entire reactor is present for dependency resolution)
+COPY banking-platform/ ./banking-platform/
 COPY employee-service/ ./employee-service/
 COPY discovery-server/ ./discovery-server/
 COPY api-gateway/ ./api-gateway/

@@ -1,7 +1,8 @@
 serviceName: "common-service"
 image:
+  registry: "localhost:5000"
   repository: "springbootapps-common-service"
-  pullPolicy: Never
+  pullPolicy: IfNotPresent
   tag: "latest"
 service:
   type: ClusterIP

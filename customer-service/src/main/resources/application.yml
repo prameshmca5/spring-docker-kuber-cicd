@@ -12,12 +12,17 @@ spring:
   jpa:
     hibernate:
       ddl-auto: update
-    show-sql: true
+    show-sql: false   # SQL lines are not JSON; they cluttered the central logs
     properties:
       hibernate:
         format_sql: true
         use_sql_comments: true
         generate_statistics: false
+
+# Customer records are for bank admins only (banking-platform).
+platform:
+  security:
+    admin-paths: [/api/v1/customers]
 
 eureka:
   client:

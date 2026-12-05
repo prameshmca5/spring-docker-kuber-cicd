@@ -4,8 +4,9 @@ serviceName: "example-service"
 replicaCount: 1
 
 image:
+  registry: "localhost:5000"
   repository: "springbootapps-example-service"
-  pullPolicy: Never
+  pullPolicy: IfNotPresent
   tag: "latest"
 
 service:
@@ -19,10 +20,12 @@ ingress:
   host: "springbootapp.local"
   annotations: {}
 
+# No CPU limit on purpose: a JVM throttled to 0.5 CPU takes minutes to start,
+# and with many services booting together none reached Ready before their
+# probes gave up. The request still reserves a fair share; memory stays capped.
 resources:
   requests:
     memory: "256Mi"
     cpu: "100m"
   limits:
     memory: "512Mi"
-    cpu: "500m"

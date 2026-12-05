@@ -13,13 +13,18 @@ spring:
         defer-datasource-initialization: true
         hibernate:
             ddl-auto: update
-        show-sql: true
+        show-sql: false   # SQL lines are not JSON; they cluttered the central logs
         properties:
             hibernate:
                 format_sql: true
     sql:
         init:
             mode: always
+
+# Master data: everyone may read, only bank admins may change (banking-platform).
+platform:
+  security:
+    admin-write-paths: [/api/common]
 
 eureka:
     client:

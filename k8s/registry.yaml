@@ -1,0 +1,86 @@
+# Persistent image/Helm registry for the local pipeline.
+#
+# Replaces the minikube "registry" addon, which keeps images in the
+# container filesystem and loses them whenever the pod restarts.
+#
+# - Storage: PVC on minikube's hostpath provisioner
+#   (/tmp/hostpath-provisioner on the node, which survives restarts).
+# - hostPort 5000: kubelet/Docker on the node pull "localhost:5000/<image>",
+#   so chart image names and build-images.sh stay unchanged.
+# - The Mac reaches it on localhost:5001 through the "registry-forward"
+#   container started by scripts/registry.sh.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: registry
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: registry-data
+  namespace: registry
+spec:
+  accessModes: [ReadWriteOnce]
+  resources:
+    requests:
+      storage: 30Gi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: registry
+  namespace: registry
+  labels:
+    app: registry
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate            # hostPort + RWO volume: never run two at once
+  selector:
+    matchLabels:
+      app: registry
+  template:
+    metadata:
+      labels:
+        app: registry
+    spec:
+      containers:
+        - name: registry
+          image: registry:2
+          ports:
+            - containerPort: 5000
+              hostPort: 5000
+              protocol: TCP
+          env:
+            - name: REGISTRY_STORAGE_DELETE_ENABLED
+              value: "true"     # allows cleaning up old SHA tags
+          volumeMounts:
+            - name: data
+              mountPath: /var/lib/registry
+          readinessProbe:
+            httpGet:
+              path: /v2/
+              port: 5000
+            periodSeconds: 5
+          resources:
+            requests:
+              cpu: 50m
+              memory: 64Mi
+            limits:
+              memory: 256Mi
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: registry-data
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: registry
+  namespace: registry
+spec:
+  selector:
+    app: registry
+  ports:
+    - port: 5000
+      targetPort: 5000

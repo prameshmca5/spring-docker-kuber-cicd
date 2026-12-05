@@ -1,0 +1,32 @@
+<?xml version='1.1' encoding='UTF-8'?>
+<!-- Jenkins job "banking-oat": the OAT level (Jenkinsfile.oat). Started by hand
+     only (no trigger): promotes what SIT runs to OAT, no rebuild, no prompt.
+     Installed by scripts/jenkins.sh if the job doesn't exist yet. -->
+<flow-definition>
+  <description>OAT level: promote exactly what SIT runs to OAT (no rebuild). Build with Parameters → COMPONENTS: all, or a list.
+Website: http://oat.banking.localhost   SIT is deployed by banking-backend / banking-frontend / banking-infra.</description>
+  <keepDependencies>false</keepDependencies>
+  <properties/>
+  <definition class="org.jenkinsci.plugins.workflow.cps.CpsScmFlowDefinition">
+    <scm class="hudson.plugins.git.GitSCM">
+      <configVersion>2</configVersion>
+      <userRemoteConfigs>
+        <hudson.plugins.git.UserRemoteConfig>
+          <url>https://github.com/rameshamutha/spring-docker-kuber-cicd.git</url>
+        </hudson.plugins.git.UserRemoteConfig>
+      </userRemoteConfigs>
+      <branches>
+        <hudson.plugins.git.BranchSpec>
+          <name>*/local-e2e-pipeline</name>
+        </hudson.plugins.git.BranchSpec>
+      </branches>
+      <doGenerateSubmoduleConfigurations>false</doGenerateSubmoduleConfigurations>
+      <submoduleCfg class="empty-list"/>
+      <extensions/>
+    </scm>
+    <scriptPath>Jenkinsfile.oat</scriptPath>
+    <lightweight>true</lightweight>
+  </definition>
+  <triggers/>
+  <disabled>false</disabled>
+</flow-definition>

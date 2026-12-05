@@ -1,0 +1,13 @@
+# Installed inside the image by "npm install"; the Mac's copy has
+# macOS-native binaries and would overwrite it via "COPY . .".
+node_modules/
+dist/
+.vite/
+npm-debug.log*
+.DS_Store
+.git/
+*.md
+Dockerfile
+.dockerignore
+coverage/
+test-results/
